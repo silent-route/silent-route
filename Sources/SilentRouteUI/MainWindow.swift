@@ -14,7 +14,6 @@ public struct MainWindow: View {
     @State private var reverting: Profile?
     @State private var dropTargeted = false
     @State private var monitor = TrafficMonitor()
-    @State private var settingsOpen = false
     @State private var windowVisible = true
     /// The page of the profile shown, kept when another profile is chosen.
     /// (Not SceneStorage: this window is not a SwiftUI scene, and there it
@@ -120,15 +119,6 @@ public struct MainWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: WindowCommand.notification)) { note in
             if let c = (note.object as? String).flatMap(WindowCommand.init(rawValue:)) { perform(c) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in updateSettingsOpen() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in updateSettingsOpen() }
-        // Settings is ordered out rather than closed, and its key and
-        // occlusion changes arrive while it is still on screen: look again
-        // once each change has settled.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in updateSettingsOpen() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-            updateSettingsOpen(closing: note.object as? NSWindow)
-        }
         // Live traffic is read only while someone can see it: the Monitor
         // page, in a window that is on screen.
         .background(WindowVisibility { windowVisible = $0 })
@@ -151,21 +141,6 @@ public struct MainWindow: View {
         }
     }
 
-    /// SwiftUI's Settings window, by the identifier it gives it.
-    private func updateSettingsOpen(closing: NSWindow? = nil) {
-        settingsOpen = Self.settingsVisible(except: closing)
-        for delay in [0.05, 0.3] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { settingsOpen = Self.settingsVisible() }
-        }
-    }
-
-    private static func settingsVisible(except closing: NSWindow? = nil) -> Bool {
-        NSApp.windows.contains { w in
-            w !== closing && w.isVisible && w.occlusionState.contains(.visible)
-                && (w.identifier?.rawValue.contains("Settings") ?? false)
-        }
-    }
-
     // MARK: Sidebar
 
     private var sidebar: some View {
@@ -178,7 +153,7 @@ public struct MainWindow: View {
                 // the system's own selection, no card around the rows.
                 ForEach(model.library.profiles) { p in
                     ProfileRow(profile: p, isActive: p.id == model.library.activeID,
-                               status: model.otherUsersVPN ? VPNStatus(phase: .off) : model.status,
+                               status: model.otherUsersVPN ? VPNStatus(phase: .off) : model.shownStatus,
                                edited: model.hasUnsavedChanges(p.id))
                         .tag(Item.profile(p.id))
                         .help(p.id == model.library.activeID ? "Active profile"
@@ -274,15 +249,6 @@ public struct MainWindow: View {
                 .help("Save this profile to a .srprofile file")
             }
         }
-        ToolbarItem(placement: .automatic) {
-            SettingsLink {
-                Label("Settings", systemImage: "gearshape")
-            }
-            // Its look follows the Settings window, not the pointer: dimmed
-            // while Settings is open, crisp when it is closed.
-            .opacity(settingsOpen ? 0.45 : 1)
-            .help("Settings (⌘,)")
-        }
         // A profile's Revert and Save, at the trailing end where Apple puts
         // the key action of a window; only while there is something to
         // save. Save is prominent (blue), as Apple's guidelines allow for
@@ -376,12 +342,22 @@ struct ProfileRow: View {
     let status: VPNStatus
     var edited = false
 
+    private var planet: Color {
+        guard isActive else { return .secondary }
+        switch PhaseLook(status: status, helper: .ready).tint {
+        case .blue: return .blue
+        case .yellow: return .yellow
+        default: return .primary
+        }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            // The same planet for every profile; blue while this one is connected.
+            // The same planet for every profile; while this one is on, in
+            // the menu bar icon's colour (blue, or yellow when a first
+            // server does not answer).
             Image(systemName: "globe")
-                .foregroundStyle(isActive && status.phase == .connected ? Color.blue
-                                 : isActive ? Color.primary : Color.secondary)
+                .foregroundStyle(planet)
             VStack(alignment: .leading, spacing: 1) {
                 Text(profile.name).lineLimit(1)
                 // Unsaved changes, as a document's title says "Edited". Not
@@ -409,7 +385,7 @@ struct ConnectionCard: View {
     let model: AppModel
 
     var body: some View {
-        let look = PhaseLook(status: model.status, helper: model.helper, otherUser: model.otherUsersVPN)
+        let look = model.look
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 StatusDot(color: look.color)
@@ -420,24 +396,25 @@ struct ConnectionCard: View {
                     }
                 }
                 Spacer(minLength: 4)
-                Toggle("", isOn: Binding(get: { model.isOn }, set: { on in Task { await model.setOn(on) } }))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .disabled(!model.switchEnabled || model.busy || model.status.phase == .stopping)
+                PowerSwitch(model: model)
             }
-            if model.status.phase == .connected {
+            if model.showsTraffic {
                 // Fixed rows and columns: the numbers change every second,
-                // the layout never does.
+                // the layout never does — nor when they first come.
+                let connected = model.status.phase == .connected
+                let speed = connected ? model.speed : nil
                 VStack(alignment: .leading, spacing: 3) {
-                    if let since = model.uptimeSince {
+                    if let since = model.uptimeSince, connected {
                         TimelineView(.periodic(from: .now, by: 1)) { ctx in
                             Label(Format.uptime(since: since, now: ctx.date), systemImage: "clock")
                         }
+                    } else {
+                        Label("–:––", systemImage: "clock")
                     }
                     HStack(spacing: 8) {
-                        Label(model.speed.map { Format.speed($0.down) } ?? "—", systemImage: "arrow.down")
+                        Label(speed.map { Format.speed($0.down) } ?? "—", systemImage: "arrow.down")
                             .frame(width: 78, alignment: .leading)
-                        Label(model.speed.map { Format.speed($0.up) } ?? "—", systemImage: "arrow.up")
+                        Label(speed.map { Format.speed($0.up) } ?? "—", systemImage: "arrow.up")
                             .frame(width: 78, alignment: .leading)
                     }
                 }
@@ -446,6 +423,11 @@ struct ConnectionCard: View {
                 .labelStyle(CompactLabel())
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+            }
+            if model.status.phase == .connected, let d = look.detail {
+                Text(d).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(3)
             }
             if let n = model.notice {
                 Text(n.text).font(.caption).foregroundStyle(n.isError ? .red : .secondary)

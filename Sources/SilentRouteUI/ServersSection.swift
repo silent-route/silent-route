@@ -76,7 +76,7 @@ enum ServerCopy {
 }
 
 /// A list of servers with its title and Add menu: check, edit (also by a
-/// double-click), copy the link, delete. A profile's servers and the
+/// double-click), copy its link, delete. A profile's servers and the
 /// library's are this list.
 struct ServerList<AddItems: View, RowItems: View>: View {
     let title: String
@@ -176,12 +176,7 @@ struct ServerList<AddItems: View, RowItems: View>: View {
                 checkButton(t)
                 Menu {
                     Button("Edit…", action: edit)
-                    if case .link(let l) = t.origin {
-                        Button("Copy Link") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(l, forType: .string)
-                        }
-                    }
+                    copyLink(t)
                     rowItems(t)
                     Divider()
                     Button("Delete", role: .destructive) {
@@ -206,7 +201,19 @@ struct ServerList<AddItems: View, RowItems: View>: View {
         .contentShape(Rectangle())
         // As a route's card: a double-click edits.
         .onTapGesture(count: 2, perform: edit)
-        .contextMenu { Button("Edit…", action: edit) }
+        .contextMenu {
+            Button("Edit…", action: edit)
+            copyLink(t)
+        }
+    }
+
+    /// The server as a share link, for any server: one added field by
+    /// field too, and with its current settings, not the ones it came with.
+    private func copyLink(_ t: Tunnel) -> some View {
+        Button("Copy Link") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(LinkBuilder.link(for: t), forType: .string)
+        }
     }
 
     private func save(_ t: Tunnel) {

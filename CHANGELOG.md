@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.0-beta
+
+- **The VPN turns on whatever the servers.** It no longer waits for them, nor refuses to turn on when none answers: the rules are what matters, and they hold at once. Each route moves to the first of its servers that answers as soon as they are checked. If none answers, the VPN stays on and shows Reconnecting, keeps trying, and blocks what the kill switches block meanwhile; on a Wi-Fi that wants a login, the login page opens the way it does on a reconnect.
+- **The icon shows whether the VPN works, not only whether it is on.** The planet is blue only while every route goes through the first server of its list. When one of those doesn't answer (the Wi-Fi went away, a server is down), it turns yellow in the menu bar and in the app, and the menu says which server and where its traffic goes now: a backup server, direct, or blocked. While the VPN turns on and its servers are first checked, the icon shows the circling arrows with an exclamation mark and the switch stays grey; while it reconnects with no server answering, orange arrows, as before.
+- **Turning on is fast again.** Since 1.8.0-beta it took 10–15 seconds when macOS sends a whole country's addresses direct: building sing-box's settings compared every left-out network with every other one, tens of thousands of each. Now it is one pass, and turning on takes a couple of seconds, as before.
+- **Any server can be shared as a link.** Copy Link (in a server's ⋯ menu and on a right-click) now works for every server, also one added field by field, and gives the standard link other clients read, with the server's current settings.
+- **The switch moves at once.** Turning the VPN on could take a while with nothing to show for the click. Now the switch is on straight away, and the state says Connecting… in yellow from the click on. The switch stays grey until the tunnel is up, then takes the accent colour. A second click while it connects cancels.
+- **No gear button in the window's toolbar.** Settings open from the app menu (Silent Route › Settings…, ⌘,), as in most Mac apps.
+- **No overlap in the menu bar menu.** The traffic rows that appear once connected were drawn over the items below for a moment, before the menu made room for them. Now they come with the click, with dashes until the numbers arrive, and the menu makes room in the same moment. The window's sidebar does the same. When a long item widens the menu, the switch stays at its edge.
+
 ## 1.8.0-beta
 
 - **The menu bar icon opens a real menu.** It used to open a panel of its own; on macOS 26 the system draws the icon itself and only knows about real menus, so there the highlight blinked and the menu bar slid away over a full-screen app. Now it is a menu like Wi-Fi's, on every version: the icon stays highlighted, the menu bar stays over a full-screen app, both mouse buttons open it, and the keyboard works in it. The state, the switch and the traffic are at its top; profiles are menu items with a check mark. The Transparency setting is gone with the panel: the menu has the system's look.

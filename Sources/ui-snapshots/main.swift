@@ -14,6 +14,20 @@ struct FakeBackend: HelperBackend {
     func send(_ request: IPC.Request) async throws -> IPC.Response { IPC.Response() }
 }
 
+/// Controls drawn as in the app in front (a switch that is on is in the
+/// accent colour), without taking the focus from anyone.
+final class SnapshotApp: NSApplication {
+    override var isActive: Bool { true }
+}
+
+final class SnapshotWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
+// Before anything asks for NSApplication.shared.
+let snapshotApp = SnapshotApp.shared
+
 // MARK: Sample data (fictitious servers)
 
 let nl = Tunnel(name: "Netherlands", server: Endpoint(host: "nl.example.org", port: 443),
@@ -136,12 +150,16 @@ try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: t
 func render<V: View>(_ name: String, size: CGSize? = nil, _ view: V) {
     for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        let window = SnapshotWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: appearance)
         window.contentView = host
         let s = size ?? host.fittingSize
         window.setContentSize(s)
         host.frame = CGRect(origin: .zero, size: s)
+        // On screen (far off it), so it is drawn as the key window.
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
         host.layoutSubtreeIfNeeded()
         // Let SwiftUI settle (async layout, .task, onAppear).
         for _ in 0..<6 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -184,8 +202,25 @@ MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
 
     render("menu-off", MenuBarHeader(model: model()))
+    // Just clicked on, then coming up: the switch is on at once, grey
+    // until the tunnel is up.
+    let pressed = model()
+    pressed.switchTarget = true
+    render("menu-pressed", MenuBarHeader(model: pressed))
+    let starting = model(.ready, VPNStatus(phase: .connecting, killSwitchOn: true))
+    starting.switchTarget = true
+    render("menu-connecting", MenuBarHeader(model: starting))
+    render("card-off", size: CGSize(width: 240, height: 140), ConnectionCard(model: model(.ready)).padding(8))
+    render("card-connecting", size: CGSize(width: 240, height: 140), ConnectionCard(model: starting).padding(8))
+    render("card-connected", size: CGSize(width: 240, height: 140), ConnectionCard(model: model(.ready, connected, speed: speed)).padding(8))
     render("menu-connected", MenuBarHeader(model: model(.ready, connected, speed: speed)))
     render("menu-reconnecting", MenuBarHeader(model: model(.ready, reconnecting)))
+    render("menu-checking", MenuBarHeader(model: model(.ready, VPNStatus(phase: .connected, connectedSince: Date(),
+                                                                         killSwitchOn: true, checkingServers: true))))
+    var degraded = connected
+    degraded.routes = [RouteState(id: home.defaultRoute.id, via: .server(lv.id), first: nl.id),
+                       RouteState(id: ai.id, via: .server(de.id), first: de.id)]
+    render("menu-degraded", MenuBarHeader(model: model(.ready, degraded, speed: speed)))
     render("menu-not-installed", MenuBarHeader(model: model(.notInstalled)))
 
     let win = CGSize(width: 1000, height: 700)

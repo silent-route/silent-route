@@ -263,6 +263,12 @@ struct Harness {
     }
 
     /// Waits (bounded) until the world satisfies a condition.
+    /// Turned on, and the servers' first check done.
+    func startChecked() async throws {
+        try await controller.start()
+        await controller.checksAfterStart()
+    }
+
     func waitWorld(_ cond: @Sendable (isolated World) -> Bool) async -> Bool {
         for _ in 0..<2000 {
             if await world.set2(cond) { return true }

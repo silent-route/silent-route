@@ -21,7 +21,7 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
     private let openMain: () -> Void
     private let emergencyRestore: () -> Void
     private let header = NSMenuItem()
-    private let headerView: NSHostingView<MenuBarHeader>
+    private let headerView: SizeReportingView<MenuBarHeader>
     /// Bumped on every rebuild: a change seen by an older one is stale.
     private var generation = 0
     /// The items' signatures as last put in the menu.
@@ -31,10 +31,17 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
         self.model = model
         self.openMain = openMain
         self.emergencyRestore = emergencyRestore
-        headerView = NSHostingView(rootView: MenuBarHeader(model: model))
+        headerView = SizeReportingView(rootView: MenuBarHeader(model: model))
         super.init()
         headerView.sizingOptions = [.intrinsicContentSize]
         headerView.frame.size = headerView.fittingSize
+        // As wide as the menu, which an item's long title can widen: the
+        // switch stays at its edge.
+        headerView.autoresizingMask = [.width]
+        // Whatever does not fit yet is cut off, never drawn over the items
+        // below.
+        headerView.clipsToBounds = true
+        headerView.resized = { [weak self] in self?.fitHeader() }
         header.view = headerView
         menu.delegate = self
         menu.autoenablesItems = false
@@ -59,13 +66,7 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
                 self.rebuild()
             }
         }
-        // The header grows and shrinks with what it shows (the traffic
-        // while connected); the menu takes its new height.
-        let size = headerView.fittingSize
-        if headerView.frame.size != size {
-            headerView.frame.size = size
-            if menu.items.first === header { menu.itemChanged(header) }
-        }
+        fitHeader()
         // The state changes often (a server's latency); the items are
         // replaced only when what they show does, so the one under the
         // pointer stays highlighted.
@@ -75,6 +76,15 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
         if menu.items.first !== header { menu.items = [header] }
         while menu.items.count > 1 { menu.removeItem(at: 1) }
         for i in items { menu.addItem(i) }
+    }
+
+    /// The header grows and shrinks with what it shows (the traffic while
+    /// on); the menu takes its new height. Its width is the menu's.
+    private func fitHeader() {
+        let height = headerView.fittingSize.height
+        guard headerView.frame.height != height else { return }
+        headerView.frame.size.height = height
+        if menu.items.first === header { menu.itemChanged(header) }
     }
 
     /// What an item shows and does, to tell whether it changed.
@@ -189,12 +199,31 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
         let host = NSHostingView(rootView: content
             .padding(.horizontal, 14)
             .padding(.vertical, 4)
-            .frame(width: Self.width, alignment: .leading))
+            .frame(minWidth: Self.width, idealWidth: Self.width, maxWidth: .infinity, alignment: .leading))
         host.frame.size = host.fittingSize
+        host.autoresizingMask = [.width]
         let i = NSMenuItem()
         i.title = title
         i.view = host
         return i
+    }
+}
+
+/// A hosting view that says when what it shows needs another size —
+/// whatever changed it, not only what the menu's items depend on — in the
+/// same pass that lays the new content out, before it is drawn.
+@MainActor
+final class SizeReportingView<Content: View>: NSHostingView<Content> {
+    var resized: (@MainActor () -> Void)?
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        resized?()
     }
 }
 

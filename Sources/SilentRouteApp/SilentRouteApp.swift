@@ -257,17 +257,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateIcon()
     }
 
-    /// Re-renders the icon whenever the state it shows changes. Connected:
-    /// the same planet, in blue.
+    /// Re-renders the icon whenever the state it shows changes: in the
+    /// menu bar's own colour, or tinted (`PhaseLook.tint`).
     private func updateIcon() {
-        let (symbol, blue) = withObservationTracking {
-            (model.statusSymbol, model.statusIconIsBlue)
+        let (symbol, tint) = withObservationTracking {
+            (model.statusSymbol, model.statusIconTint)
         } onChange: { [weak self] in
             Task { @MainActor in self?.updateIcon() }
         }
         var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Silent Route")
-        if blue {
-            image = image?.withSymbolConfiguration(.init(paletteColors: [.systemBlue]))
+        if let tint {
+            image = image?.withSymbolConfiguration(.init(paletteColors: [tint]))
             image?.isTemplate = false
         } else {
             image?.isTemplate = true

@@ -22,10 +22,16 @@ public struct VPNStatus: Codable, Equatable, Sendable {
     /// Reconnecting on a Wi-Fi that wants a login (a hotel, a café): the
     /// owner's app offers its login page; everything else stays blocked.
     public var captivePortal: Bool
+    /// Connected, and the servers not checked yet: the VPN turns on without
+    /// waiting for them; until the first check, where traffic gets out is
+    /// not known.
+    public var checkingServers: Bool
 
     public init(phase: VPNPhase, connectedSince: Date? = nil, sessionSince: Date? = nil, killSwitchOn: Bool = false,
                 lastError: String? = nil, reconnectAttempts: Int = 0,
-                servers: [ServerState] = [], routes: [RouteState] = [], captivePortal: Bool = false) {
+                servers: [ServerState] = [], routes: [RouteState] = [], captivePortal: Bool = false,
+                checkingServers: Bool = false) {
+        self.checkingServers = checkingServers
         self.captivePortal = captivePortal
         self.servers = servers
         self.routes = routes
@@ -35,6 +41,30 @@ public struct VPNStatus: Codable, Equatable, Sendable {
         self.killSwitchOn = killSwitchOn
         self.lastError = lastError
         self.reconnectAttempts = reconnectAttempts
+    }
+}
+
+extension VPNStatus {
+    /// From a helper older than the field: not checking.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(phase: try c.decode(VPNPhase.self, forKey: .phase),
+                  connectedSince: try c.decodeIfPresent(Date.self, forKey: .connectedSince),
+                  sessionSince: try c.decodeIfPresent(Date.self, forKey: .sessionSince),
+                  killSwitchOn: try c.decode(Bool.self, forKey: .killSwitchOn),
+                  lastError: try c.decodeIfPresent(String.self, forKey: .lastError),
+                  reconnectAttempts: try c.decode(Int.self, forKey: .reconnectAttempts),
+                  servers: try c.decode([ServerState].self, forKey: .servers),
+                  routes: try c.decode([RouteState].self, forKey: .routes),
+                  captivePortal: try c.decode(Bool.self, forKey: .captivePortal),
+                  checkingServers: try c.decodeIfPresent(Bool.self, forKey: .checkingServers) ?? false)
+    }
+
+    /// Connected, and some route's first server is not carrying its
+    /// traffic: a backup server is, or it goes direct or is blocked.
+    public var routesOffTheirFirstServer: [RouteState] {
+        guard phase == .connected, !checkingServers else { return [] }
+        return routes.filter { r in r.first.map { r.via != .server($0) } ?? false }
     }
 }
 
@@ -61,10 +91,14 @@ public struct RouteState: Codable, Equatable, Sendable, Identifiable {
 
     public var id: UUID
     public var via: Via
+    /// The first server of the route's list: the one meant to carry it.
+    /// Nil from a helper older than the field.
+    public var first: UUID?
 
-    public init(id: UUID, via: Via) {
+    public init(id: UUID, via: Via, first: UUID? = nil) {
         self.id = id
         self.via = via
+        self.first = first
     }
 }
 

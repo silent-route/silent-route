@@ -189,8 +189,12 @@ public actor Controller {
                killSwitchOn: pfToken != nil, lastError: lastError, reconnectAttempts: attempts,
                servers: phase == .connected ? latency.keys.sorted { $0.uuidString < $1.uuidString }
                    .map { ServerState(id: $0, latencyMs: latency[$0] ?? nil) } : [],
-               routes: phase == .connected ? profile.serverRoutes.compactMap { r in via[r.id].map { RouteState(id: r.id, via: $0) } } : [],
-               captivePortal: captive && phase == .reconnecting)
+               routes: phase == .connected ? profile.serverRoutes.compactMap { r in
+                   via[r.id].map { RouteState(id: r.id, via: $0, first: profile.chain(of: r).first) }
+               } : [],
+               captivePortal: captive && phase == .reconnecting,
+               // Set by the first check (`checkAfterStart`).
+               checkingServers: phase == .connected && via.isEmpty && !profile.serverRoutes.isEmpty)
     }
 
     /// A stream of status changes, starting with the current one.
@@ -387,8 +391,11 @@ public actor Controller {
         guard now.timeIntervalSince(since) >= options.restartAfterSeconds else { return }
         downSince = nil
         epoch += 1
+        let restart = epoch
         if let pid = enginePID { enginePID = nil; await stopEngine(pid) }
-        beginRecovery(epoch: epoch, reason: "no exit answers")
+        // A command that came meanwhile (off, panic) has the last word.
+        guard epoch == restart else { return }
+        beginRecovery(epoch: restart, reason: "no exit answers")
     }
 
     private func describe(_ v: RouteState.Via) -> String {
@@ -502,6 +509,30 @@ public actor Controller {
         // by the change) have a cause a reader can see.
         session(.note("the network changed; checking the servers"))
         startProbe()
+    }
+
+    /// Just turned on: the first check of the servers, the tunnel already
+    /// running behind the kill switch. Routes move to the servers that
+    /// answer; with none answering at all, the VPN stays on and
+    /// reconnects, blocking meanwhile (a Wi-Fi that wants a login is found
+    /// there), as when the servers go away later.
+    private func checkAfterStart(epoch my: Int) {
+        probing = Task { [weak self] in await self?.firstCheck(epoch: my) }
+    }
+
+    /// Waits for the check started with the VPN (tests).
+    func checksAfterStart() async { await probing?.value }
+
+    private func firstCheck(epoch my: Int) async {
+        defer { probing = nil }
+        let anyUp = await checkServers(epoch: my)
+        guard epoch == my, phase == .connected, !anyUp, !profile.serverRoutes.isEmpty else { return }
+        epoch += 1
+        let restart = epoch
+        if let pid = enginePID { enginePID = nil; await stopEngine(pid) }
+        // A command that came meanwhile (off, panic) has the last word.
+        guard epoch == restart else { return }
+        beginRecovery(epoch: restart, reason: "no server answers")
     }
 
     private func startProbe() {
@@ -748,15 +779,20 @@ public actor Controller {
         }
         guard epoch == my else { return }
 
-        // Prove the servers carry traffic before locking anything down:
-        // "Everything else" must reach one of its servers; any other route
-        // using servers must reach at least one too, or there is no VPN.
         via = [:]
         alive = []
         strikes = [:]
-        await checkServers(epoch: my)
-        guard epoch == my else { return }
-        if let failure = proofFailure() {
+        // Turning on does not wait for the servers: the rules are the VPN,
+        // and they hold from here on. The servers are checked once it is on
+        // (`checkAfterStart`); routes move to the ones that answer.
+        // Reconnecting is another matter: it ends only once the servers
+        // carry traffic again — "Everything else" must reach one of its
+        // servers, any other route using servers at least one too.
+        if keepBlockingOnFailure {
+            await checkServers(epoch: my)
+            guard epoch == my else { return }
+        }
+        if keepBlockingOnFailure, let failure = proofFailure() {
             // Reconnecting behind the kill switch on a network that wants a
             // login (a hotel, a café): keep sing-box, open the login-page
             // proxy, and wait for the servers instead of starting over.
@@ -786,6 +822,7 @@ public actor Controller {
             lastError = nil
             set(.connected)
             session(.note("connected"))
+            if !keepBlockingOnFailure { checkAfterStart(epoch: my) }
             underlay = await network.underlay()
             await network.overrideDNS(server: SingBoxConfig.tunDNS, local: localDNS)
             return
@@ -810,6 +847,7 @@ public actor Controller {
         lastError = nil
         set(.connected)
         session(.note("connected"))
+        if !keepBlockingOnFailure { checkAfterStart(epoch: my) }
         underlay = await network.underlay()
         // macOS's resolver into the tunnel: no name is asked of the router.
         await network.overrideDNS(server: SingBoxConfig.tunDNS, local: localDNS)

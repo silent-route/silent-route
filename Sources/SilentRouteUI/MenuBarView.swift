@@ -1,11 +1,40 @@
+import AppKit
 import SwiftUI
 import VPNCore
 
 extension AppModel {
+    /// How the state looks right now (`PhaseLook`), with the active
+    /// profile's server names.
+    var look: PhaseLook {
+        let running = activeProfile?.id ?? library.activeID
+        let tunnels = (library.profiles.first { $0.id == running }?.tunnels ?? []) + library.servers
+        return PhaseLook(status: shownStatus, helper: helper, otherUser: otherUsersVPN,
+                         serverName: { id in tunnels.first { $0.id == id }?.name })
+    }
+
+    /// The time and traffic rows (menu and window): from the click on,
+    /// with dashes until the numbers come, so their place is there at
+    /// once; not while reconnecting (the reason shows there) or off.
+    var showsTraffic: Bool {
+        guard helper == .ready, !otherUsersVPN else { return false }
+        switch shownStatus.phase {
+        case .connected, .connecting: return switchShowsOn
+        default: return false
+        }
+    }
+
     /// The SF Symbol for the status item.
-    public var statusSymbol: String { PhaseLook(status: status, helper: helper).symbol }
-    /// The status item tints the planet blue while connected.
-    public var statusIconIsBlue: Bool { PhaseLook(status: status, helper: helper).iconIsBlue }
+    public var statusSymbol: String { look.symbol }
+
+    /// The status item's colour; nil: the menu bar's own.
+    public var statusIconTint: NSColor? {
+        switch look.tint {
+        case .blue: .systemBlue
+        case .yellow: .systemYellow
+        case .orange: .systemOrange
+        case nil: nil
+        }
+    }
 }
 
 /// The menu bar icon.
@@ -13,7 +42,7 @@ public struct MenuBarIcon: View {
     let model: AppModel
     public init(model: AppModel) { self.model = model }
     public var body: some View {
-        Image(systemName: PhaseLook(status: model.status, helper: model.helper, otherUser: model.otherUsersVPN).symbol)
+        Image(systemName: model.look.symbol)
             .accessibilityLabel("Silent Route")
     }
 }
@@ -27,11 +56,11 @@ public struct MenuBarHeader: View {
     public init(model: AppModel) { self.model = model }
 
     public var body: some View {
-        header(PhaseLook(status: model.status, helper: model.helper, otherUser: model.otherUsersVPN))
+        header(model.look)
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 6)
-            .frame(width: StatusMenu.width, alignment: .leading)
+            .frame(minWidth: StatusMenu.width, idealWidth: StatusMenu.width, maxWidth: .infinity, alignment: .leading)
     }
 
     private func header(_ look: PhaseLook) -> some View {
@@ -49,10 +78,7 @@ public struct MenuBarHeader: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Toggle("", isOn: Binding(get: { model.isOn }, set: { on in Task { await model.setOn(on) } }))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .disabled(!model.switchEnabled || model.busy || model.status.phase == .stopping)
+                PowerSwitch(model: model)
             }
             if let d = look.detail {
                 Text(d)
@@ -60,27 +86,35 @@ public struct MenuBarHeader: View {
                     .foregroundStyle(model.status.phase == .reconnecting ? .orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if model.status.phase == .connected {
+            // From the click on, with dashes until the numbers come: the
+            // header takes its full height once, not row by row while the
+            // menu is open.
+            if model.showsTraffic {
                 HStack(spacing: 14) {
-                    if let since = model.uptimeSince {
+                    if let since = model.uptimeSince, model.status.phase == .connected {
                         TimelineView(.periodic(from: .now, by: 1)) { ctx in
                             Label(Format.uptime(since: since, now: ctx.date), systemImage: "clock")
                         }
+                    } else {
+                        Label("–:––", systemImage: "clock")
                     }
-                    if let s = model.speed {
-                        Label(Format.speed(s.down), systemImage: "arrow.down")
-                        Label(Format.speed(s.up), systemImage: "arrow.up")
-                    }
+                    let s = model.status.phase == .connected ? model.speed : nil
+                    Label(s.map { Format.speed($0.down) } ?? "–", systemImage: "arrow.down")
+                    Label(s.map { Format.speed($0.up) } ?? "–", systemImage: "arrow.up")
                 }
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .labelStyle(CompactLabel())
-                if let t = model.sessionBytes {
-                    Text("This session: ↓ \(Format.bytes(t.down))  ↑ \(Format.bytes(t.up))")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .help("Traffic since the VPN connected")
+                Group {
+                    if let t = model.sessionBytes, model.status.phase == .connected {
+                        Text("This session: ↓ \(Format.bytes(t.down))  ↑ \(Format.bytes(t.up))")
+                    } else {
+                        Text("This session: ↓ –  ↑ –")
+                    }
                 }
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .help("Traffic since the VPN connected")
             }
         }
     }

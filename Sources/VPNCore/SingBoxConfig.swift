@@ -257,8 +257,7 @@ public enum SingBoxConfig {
         // UDP (no ping).
         var excluded = union(system)
         if profile.lan == .allow {
-            let all = union([UUID(): excluded + localExclusions])
-            excluded = all.filter { n in !all.contains { $0 != n && $0.contains(n) } }
+            excluded = outermost(union([UUID(): excluded + localExclusions]))
         }
         if !excluded.isEmpty { tun["route_exclude_address"] = .strings(excluded.map(\.description)) }
         var cacheFile: [String: JSON] = ["enabled": true, "path": .string(env.cacheFile)]
@@ -351,6 +350,20 @@ public enum SingBoxConfig {
             if a.bytes != b.bytes { return a.bytes.lexicographicallyPrecedes(b.bytes) }
             return a.prefix < b.prefix
         }
+    }
+
+    /// The networks no other in the list contains, from a list in
+    /// `union`'s order. One pass: a network that contains another comes
+    /// before it there (same or lower address, shorter prefix), and two
+    /// networks either nest or do not overlap — so whatever the last kept
+    /// one does not contain, nothing before it does. (Tens of thousands of
+    /// networks when macOS sends a country direct: compared pairwise, that
+    /// took seconds at every start.)
+    static func outermost(_ sorted: [IPNetwork]) -> [IPNetwork] {
+        var out: [IPNetwork] = []
+        out.reserveCapacity(sorted.count)
+        for n in sorted where !(out.last?.contains(n) ?? false) { out.append(n) }
+        return out
     }
 
     /// Every address macOS sends direct with this profile: the TUN leaves

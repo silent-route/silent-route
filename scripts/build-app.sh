@@ -20,7 +20,10 @@ cd "$(dirname "$0")/.."
 CONFIG=release
 [ "${1:-}" = "--debug" ] && CONFIG=debug
 
-APP_NAME="Silent Route"
+# A test build carries another name (SR_APP_NAME="Silent Route TestBuild"),
+# so it is not taken for the release in Finder, the Dock or Login Items;
+# the bundle id stays, so it works with the same helper and settings.
+APP_NAME=${SR_APP_NAME:-"Silent Route"}
 BUNDLE_ID="org.silentroute.app"
 MIN_OS="14.0"
 # The release version comes from the latest tag (v1.2.3) unless SR_VERSION

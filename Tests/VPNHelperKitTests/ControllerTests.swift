@@ -13,10 +13,11 @@ import Testing
 
     /// With a kill switch on any active route, everything outside sing-box
     /// is blocked from the moment the switch is turned on — once the checks
-    /// pass, before sing-box runs — and the tunnel is proven behind it.
+    /// pass, before sing-box runs. The tunnel's rules hold as soon as it
+    /// runs; the servers are checked after that.
     @Test func startBlocksBeforeSingBoxRuns() async throws {
         let h = Harness()
-        try await h.controller.start()
+        try await h.startChecked()
         let s = await h.controller.status
         #expect(s.phase == .connected)
         #expect(s.killSwitchOn)
@@ -33,7 +34,7 @@ import Testing
         // the tunnel let through once proven.
         #expect(check < blocked && validate < blocked)
         #expect(blocked < enable && enable < launch)
-        #expect(launch < health && health < connected)
+        #expect(launch < connected && connected < health)
         #expect(log.filter { $0 == "pf.enable" }.count == 1)
     }
 
@@ -43,7 +44,7 @@ import Testing
     @Test func serversAreAskedOnceSingBoxHasStarted() async throws {
         let h = Harness()
         await h.world.set { $0.readyAfterAsks = 3 }
-        try await h.controller.start()
+        try await h.startChecked()
         #expect(await h.controller.status.phase == .connected)
         let log = await h.world.log
         #expect(log.filter { $0 == "engine.notReady" }.count == 3)
@@ -102,7 +103,7 @@ import Testing
     /// A failed start ends with the network as it was: checks that fail
     /// before anything runs never touch pf; a failure behind the block
     /// lifts it again.
-    @Test(arguments: ["check", "launch", "dies", "noTun", "notReady", "unhealthy", "foreign"])
+    @Test(arguments: ["check", "launch", "dies", "noTun", "notReady", "foreign"])
     func failedStartLeavesTheNetworkAsItWas(failure: String) async {
         let h = Harness()
         await h.world.set { w in
@@ -112,7 +113,6 @@ import Testing
             case "dies": w.dieRightAfterLaunch = true
             case "noTun": w.tunAppears = false
             case "notReady": w.readyAfterAsks = .max
-            case "unhealthy": w.healthy = false
             default: w.foreign = "utun3 (other VPN)"
             }
         }
@@ -370,13 +370,21 @@ import Testing
         await h.controller.stop()
     }
 
-    @Test func turningItOnInACafeDoesNotOpenAWayOut() async {
+    /// Turned on in a café before logging in: the VPN stays on behind the
+    /// kill switch, and the login page is found the way a reconnect finds
+    /// it — only it gets out.
+    @Test func turningItOnInACafeWaitsForTheLogin() async throws {
         let h = Harness(captivePort: 28_123)
+        h.clock.realDelay = .milliseconds(5)
         await h.world.set { $0.healthy = false; $0.captive = true }
-        try? await h.controller.start()
-        #expect(await h.controller.status.phase == .off)
-        #expect(!(await h.world.blocking), "a failed start changes nothing")
-        #expect(!(await h.world.log.contains("net.captive?")))
+        try await h.controller.start()
+        #expect(await h.wait(for: .reconnecting) { $0.captivePortal })
+        #expect(await h.world.blocking)
+        await h.world.set { $0.healthy = true; $0.captive = false }
+        #expect(await h.wait(for: .connected))
+        #expect(await h.world.blocking)
+        h.clock.realDelay = nil
+        await h.controller.stop()
     }
 
     @Test func crashKeepsBlockingAndReconnects() async throws {
@@ -436,7 +444,7 @@ import Testing
     /// every connection through it (a call survives a Wi-Fi switch).
     @Test func shortOutageAfterNetworkChangeKeepsTheEngine() async throws {
         let h = Harness()
-        try await h.controller.start()
+        try await h.startChecked()
         // Real time per quick check, so the test can step in between them.
         h.clock.realDelay = .milliseconds(30)
         func rounds() -> Int { h.clock.recordedSleeps.filter { $0 == 2 }.count }
@@ -468,7 +476,7 @@ import Testing
 
     @Test func longOutageAfterNetworkChangeRestarts() async throws {
         let h = Harness()
-        try await h.controller.start()
+        try await h.startChecked()
         await h.world.set { $0.healthy = false }
         await h.controller.networkChanged()
         // Quick checks every 2 s; after 12 s of silence sing-box restarts
@@ -523,7 +531,7 @@ import Testing
 
     @Test func theNextServerTakesOverAndHandsBack() async throws {
         let h = Harness()                         // Everything else: [A, B]
-        try await h.controller.start()
+        try await h.startChecked()
         let a = Harness.h2.id, b = Harness.h2b.id
         let def = await h.controller.profile.defaultRoute.id
         #expect(await Self.via(h, def) == .server(a))
@@ -551,7 +559,7 @@ import Testing
                           target: .servers([Harness.h2b.id]), killSwitch: killSwitch)
         p.routes.append(route)
         try await h.controller.update(profile: p)
-        try await h.controller.start()
+        try await h.startChecked()
         await h.world.set { $0.deadTags = [SingBoxConfig.tag(Harness.h2b.id)] }
         await h.controller.healthTick()
         #expect(await Self.via(h, route.id) == .server(Harness.h2b.id), "one lost check blocks nothing")
@@ -566,7 +574,7 @@ import Testing
     /// routes all along: no block, no move, nothing in the log.
     @Test func aSingleLostCheckChangesNothing() async throws {
         let h = Harness()
-        try await h.controller.start()
+        try await h.startChecked()
         let def = await h.controller.profile.defaultRoute.id
         let selects = await h.world.log.filter { $0 == "engine.select" }.count
         await h.world.set { $0.deadTags = [SingBoxConfig.tag(Harness.h2.id), SingBoxConfig.tag(Harness.h2b.id)] }
@@ -578,17 +586,56 @@ import Testing
         #expect(await h.controller.status.phase == .connected)
     }
 
-    @Test func startFailsCleanlyWhenEverythingElseHasNoServer() async throws {
-        let h = Harness()
+    /// No server answers when it is turned on: it stays on all the same —
+    /// the rules are the VPN — and reconnects until one does, blocking
+    /// what the kill switch blocks. Without a kill switch nothing is
+    /// blocked meanwhile.
+    @Test(arguments: [true, false])
+    func noServerAtStartKeepsItOnAndReconnects(killSwitch: Bool) async throws {
+        let h = Harness(killSwitch: killSwitch ? .whileConnected : .off)
         var p = await h.controller.profile
         p.defaultRoute.target = .servers([Harness.h2.id])
-        p.defaultRoute.killSwitch = false         // even without kill switch: "on" must mean "through the VPN"
+        p.defaultRoute.killSwitch = killSwitch
         try await h.controller.update(profile: p)
         await h.world.set { $0.deadTags = [SingBoxConfig.tag(Harness.h2.id)] }
-        await #expect(throws: Controller.CommandError.self) { try await h.controller.start() }
+        h.clock.realDelay = .milliseconds(5)
+        try await h.controller.start()
+        #expect(await h.wait(for: .reconnecting) { $0.lastError == "no server answers" })
+        #expect(await h.world.blocking == killSwitch)
+        // The server answers: on again, without another click.
+        await h.world.set { $0.deadTags = [] }
+        #expect(await h.wait(for: .connected))
+        #expect(await h.world.blocking == killSwitch)
+        h.clock.realDelay = nil
+        await h.controller.stop()
         #expect(await h.controller.status.phase == .off)
         #expect(!(await h.world.blocking))
-        #expect(await h.world.running.isEmpty)
+    }
+
+    /// Some servers answer, some do not: on at once, and each route on the
+    /// first of its servers that answers.
+    @Test func deadServersAtStartAreSkipped() async throws {
+        let h = Harness()                         // Everything else: [A, B]
+        await h.world.set { $0.deadTags = [SingBoxConfig.tag(Harness.h2.id)] }
+        try await h.startChecked()
+        let def = await h.controller.profile.defaultRoute.id
+        #expect(await h.controller.status.phase == .connected)
+        #expect(await Self.via(h, def) == .server(Harness.h2b.id))
+        // The app learns the route is not on its first server.
+        let s = await h.controller.status
+        #expect(!s.checkingServers)
+        #expect(s.routesOffTheirFirstServer.map(\.id) == [def])
+        #expect(s.routes.first { $0.id == def }?.first == Harness.h2.id)
+    }
+
+    /// Once checked, every route on its first server: all well.
+    @Test func allWellAfterTheFirstCheck() async throws {
+        let ok = Harness()
+        try await ok.startChecked()
+        let s = await ok.controller.status
+        #expect(!s.checkingServers)
+        #expect(s.routesOffTheirFirstServer.isEmpty)
+        #expect(!s.routes.isEmpty)
     }
 
     @Test func flushedAnchorIsRestored() async throws {

@@ -123,7 +123,9 @@ public final class AppModel {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     }
     /// A command is in flight (toggle, switch, save…): controls disable.
-    public private(set) var busy = false
+    public var busy: Bool { inFlight > 0 }
+    /// Commands in flight: turning off while turning on is two at once.
+    private var inFlight = 0
     /// The last thing that went wrong on a user action, shown until the next one.
     public var notice: Notice?
 
@@ -229,8 +231,8 @@ public final class AppModel {
     /// Runs a helper command with the busy flag and error reporting.
     @discardableResult
     func run(_ request: IPC.Request, success: String? = nil) async -> Bool {
-        busy = true
-        defer { busy = false }
+        inFlight += 1
+        defer { inFlight -= 1 }
         do {
             apply(try await backend.send(request))
             if let success { notice = Notice(success, isError: false) }
@@ -244,6 +246,41 @@ public final class AppModel {
 
     public var isOn: Bool { [.connecting, .connected, .reconnecting].contains(status.phase) }
 
+    /// Where a click on the switch sent it, until the helper has done it
+    /// (starting can take a while): the switch moves at once and the state
+    /// catches up.
+    public internal(set) var switchTarget: Bool?
+
+    /// The switch's position: where it was sent, else the state.
+    public var switchShowsOn: Bool { switchTarget ?? isOn }
+
+    /// On and in colour only once the tunnel is up and its servers checked;
+    /// on but grey while it comes up or reconnects.
+    public var switchIsLit: Bool {
+        switchShowsOn && switchTarget == nil && status.phase == .connected && !status.checkingServers
+    }
+
+    /// The state as shown: "connecting" from the click on, before the
+    /// helper has said so.
+    public var shownStatus: VPNStatus {
+        guard switchTarget == true, status.phase == .off else { return status }
+        var s = status
+        s.phase = .connecting
+        s.lastError = nil
+        return s
+    }
+
+    /// The switch takes a click: nothing else is in flight or settling —
+    /// except a start, which a click cancels, as the system's own VPN
+    /// switch does.
+    public var switchTakesClicks: Bool {
+        guard switchEnabled, status.phase != .stopping else { return false }
+        return switchTarget == true || (switchTarget == nil && !busy)
+    }
+
+    /// A start sent and not answered yet.
+    private var starting = false
+
     /// The switch can be used: on needs a helper of this version and a
     /// profile; off works with any helper (see `legacy`).
     public var switchEnabled: Bool {
@@ -255,6 +292,9 @@ public final class AppModel {
     public var canTurnOff: Bool { helper == .ready || helperOutdated }
 
     public func setOn(_ on: Bool) async {
+        switchTarget = on
+        // A later click owns the switch from then on.
+        defer { if switchTarget == on { switchTarget = nil } }
         if on, helper == .ready, let id = library.activeID {
             guard await resolveUnsaved([id], .connect) else { return }
         }
@@ -267,7 +307,26 @@ public final class AppModel {
             await legacy(["down"])
             return
         }
-        await run(on ? .start : .stop)
+        if on {
+            starting = true
+            defer { starting = false }
+            await run(.start)
+        } else {
+            await startReachedHelper()
+            await run(.stop)
+        }
+    }
+
+    /// Each request travels on a connection of its own, so a stop sent
+    /// right behind a start (a quick second click) could reach the helper
+    /// first and leave the VPN on. A stop that cancels a start goes once
+    /// the helper says it is connecting, or the start is over.
+    private func startReachedHelper() async {
+        while starting && status.phase == .off {
+            await refresh()
+            guard starting && status.phase == .off else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// The installed helper's own command line: the same build and the same
@@ -279,8 +338,8 @@ public final class AppModel {
 
     @discardableResult
     func legacy(_ args: [String]) async -> String {
-        busy = true
-        defer { busy = false }
+        inFlight += 1
+        defer { inFlight -= 1 }
         let out = await Self.runInstalledCLI(args)
         await refresh()
         return out
@@ -358,8 +417,8 @@ public final class AppModel {
 
     /// Saves and returns nil, or returns why not.
     public func save(_ p: Profile) async -> String? {
-        busy = true
-        defer { busy = false }
+        inFlight += 1
+        defer { inFlight -= 1 }
         do {
             apply(try await backend.send(.saveProfile(p)))
             return nil
@@ -520,8 +579,8 @@ public final class AppModel {
     /// Install and update are the same operation; profiles are kept.
     public func installHelper() async {
         let updating = helper == .ready
-        busy = true
-        defer { busy = false }
+        inFlight += 1
+        defer { inFlight -= 1 }
         // Who installs: an earlier version's shared profiles become theirs.
         switch await runInstaller(["install", "--user", NSUserName()]) {
         case .done: notice = Notice(updating ? "Helper updated" : "Helper installed", isError: false)
@@ -537,8 +596,8 @@ public final class AppModel {
     /// Removes everything, then moves the app to the Trash and quits.
     /// - Parameter keepProfiles: each user's profiles are copied to their home first.
     public func uninstallEverything(keepProfiles: Bool, keepLogs: Bool = false) async {
-        busy = true
-        defer { busy = false }
+        inFlight += 1
+        defer { inFlight -= 1 }
         var args = ["uninstall", "--yes", "--user", NSUserName()]
         if keepProfiles { args.append("--keep-profiles") }
         if keepLogs { args.append("--keep-logs") }
