@@ -19,3 +19,4 @@ links.txt
 experiments/**/results.txt
 
 .DS_Store
+.build-demo/

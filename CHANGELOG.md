@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.2-beta
+
+- **Show in Dock: Always or While a window is open** (Settings › General). With a full-screen app on a second display, a click on the menu bar icon there seemed to do nothing. The menu did open, in the right place, but macOS keeps the windows of an app with a Dock icon out of another app's full-screen space, and a menu bar menu is such a window. No window setting changes that (tried: `fullScreenAuxiliary`, `canJoinAllApplications`); only apps without a Dock icon, or a panel of their own in place of the system menu, get in. A panel of our own is what Silent Route had before 1.8.0 and gave up because of macOS 26, so the system menu stays, and the choice is yours: with While a window is open, the Dock icon shows while a window of the app (the main one, Settings) is open, and the menu opens everywhere, over full-screen apps on any display. Always, the default, keeps the Dock icon as before.
+- **Still on sing-box 1.13.16.** sing-box 1.14 is current (1.14.11) and 1.15 is in beta, but Silent Route stays on 1.13.16 for now. On 1.14, Hysteria2 connections dropped and reconnected over and over on some networks: quic-go, the QUIC library inside sing-box, probes the path MTU since 1.14, and when a router reports a packet as too big, macOS turns that into a receive error that quic-go treats as fatal, closing the whole connection. That is still so in quic-go as of December 2026. Moving up will set `disable_path_mtu_discovery` on Hysteria2 servers and `dns_mode: disabled` on the TUN (1.14 otherwise sets the system's DNS itself), and wait for a test on a network with a small MTU. The README has the details (Design › sing-box version).
+
 ## 1.9.1-beta
 
 - **Profiles in a submenu of the menu bar menu.** Profile: <name> opens the list, with the active one checked: the menu stays short however many profiles there are.

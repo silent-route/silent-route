@@ -18,13 +18,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG=release
-[ "${1:-}" = "--debug" ] && CONFIG=debug
+DEMO=0
+case "${1:-}" in
+  --debug) CONFIG=debug ;;
+  # The UI demo: the app alone, with a helper in memory (DemoBackend) — no
+  # helper, CLI or sing-box in the bundle, its own bundle id and settings,
+  # so it runs next to the real app and never touches the network.
+  --demo) DEMO=1 ;;
+esac
 
 # A test build carries another name (SR_APP_NAME="Silent Route TestBuild"),
 # so it is not taken for the release in Finder, the Dock or Login Items;
 # the bundle id stays, so it works with the same helper and settings.
 APP_NAME=${SR_APP_NAME:-"Silent Route"}
 BUNDLE_ID="org.silentroute.app"
+SCRATCH=.build
+SWIFT_FLAGS=()
+if [ "$DEMO" = 1 ]; then
+  APP_NAME=${SR_APP_NAME:-"Silent Route UI Demo"}
+  BUNDLE_ID="org.silentroute.app.uidemo"
+  # Its own build folder: the flag must not leak into the real app's objects.
+  SCRATCH=.build-demo
+  SWIFT_FLAGS=(-Xswiftc -DSR_DEMO)
+fi
 MIN_OS="14.0"
 # The release version comes from the latest tag (v1.2.3) unless SR_VERSION
 # says otherwise; the build string tells builds apart (the app offers to
@@ -43,6 +59,7 @@ VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "$FULL_VERSIO
 [ -f scripts/release.env ] && source scripts/release.env
 UPDATE_REPOSITORY=${SR_UPDATE_REPOSITORY:-${UPDATE_REPOSITORY:-}}
 PRODUCTS=(SilentRoute SilentRouteHelper sroute)
+[ "$DEMO" = 1 ] && PRODUCTS=(SilentRoute)
 
 [ -x Resources/sing-box/sing-box-darwin-arm64 ] && [ -x Resources/sing-box/sing-box-darwin-amd64 ] \
   && [ -f Resources/sing-box/LICENSE ] || scripts/fetch-sing-box.sh
@@ -50,8 +67,8 @@ PRODUCTS=(SilentRoute SilentRouteHelper sroute)
 for arch in arm64 x86_64; do
   echo "==> building $arch ($CONFIG)"
   for p in "${PRODUCTS[@]}"; do
-    swift build -c "$CONFIG" --triple "$arch-apple-macosx$MIN_OS" --product "$p" 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' || true
-    [ -x ".build/$arch-apple-macosx/$CONFIG/$p" ] || { echo "build of $p ($arch) failed" >&2; exit 1; }
+    swift build -c "$CONFIG" --scratch-path "$SCRATCH" --triple "$arch-apple-macosx$MIN_OS" --product "$p" ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' || true
+    [ -x "$SCRATCH/$arch-apple-macosx/$CONFIG/$p" ] || { echo "build of $p ($arch) failed" >&2; exit 1; }
   done
 done
 
@@ -60,7 +77,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/sing-box"
 
 for p in "${PRODUCTS[@]}"; do
-  lipo -create ".build/arm64-apple-macosx/$CONFIG/$p" ".build/x86_64-apple-macosx/$CONFIG/$p" \
+  lipo -create "$SCRATCH/arm64-apple-macosx/$CONFIG/$p" "$SCRATCH/x86_64-apple-macosx/$CONFIG/$p" \
     -output "$APP/Contents/MacOS/$p"
 done
 
@@ -69,10 +86,40 @@ cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
 if [ "$APP_NAME" != "Silent Route" ]; then
   swift scripts/make-icon.swift --test-build "$APP/Contents/Resources/AppIcon.icns"
 fi
-cp Resources/sing-box/LICENSE "$APP/Contents/Resources/sing-box/LICENSE"
-install -m 0755 Resources/install-helper.sh "$APP/Contents/Resources/"
-install -m 0755 Resources/sing-box/sing-box-darwin-arm64 Resources/sing-box/sing-box-darwin-amd64 \
-  "$APP/Contents/Resources/sing-box/"
+if [ "$DEMO" = 0 ]; then
+  cp Resources/sing-box/LICENSE "$APP/Contents/Resources/sing-box/LICENSE"
+  install -m 0755 Resources/install-helper.sh "$APP/Contents/Resources/"
+  install -m 0755 Resources/sing-box/sing-box-darwin-arm64 Resources/sing-box/sing-box-darwin-amd64 \
+    "$APP/Contents/Resources/sing-box/"
+else
+  rmdir "$APP/Contents/Resources/sing-box"
+fi
+# Only the real app opens .srprofile files from Finder.
+if [ "$DEMO" = 0 ]; then
+  DOCUMENT_TYPES="  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>         <string>$BUNDLE_ID.profile</string>
+      <key>UTTypeDescription</key>        <string>Silent Route Profile</string>
+      <key>UTTypeConformsTo</key>         <array><string>public.json</string><string>public.data</string></array>
+      <key>UTTypeIconFile</key>           <string>AppIcon</string>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>srprofile</string></array></dict>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>         <string>Silent Route Profile</string>
+      <key>CFBundleTypeRole</key>         <string>Viewer</string>
+      <key>LSHandlerRank</key>            <string>Owner</string>
+      <key>LSItemContentTypes</key>       <array><string>$BUNDLE_ID.profile</string></array>
+    </dict>
+  </array>"
+else
+  DOCUMENT_TYPES=""
+  UPDATE_REPOSITORY=""
+fi
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -94,26 +141,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>      <true/>
   <key>NSPrincipalClass</key>             <string>NSApplication</string>
   <!-- .srprofile: a profile as JSON. Double-click in Finder imports it. -->
-  <key>UTExportedTypeDeclarations</key>
-  <array>
-    <dict>
-      <key>UTTypeIdentifier</key>         <string>$BUNDLE_ID.profile</string>
-      <key>UTTypeDescription</key>        <string>Silent Route Profile</string>
-      <key>UTTypeConformsTo</key>         <array><string>public.json</string><string>public.data</string></array>
-      <key>UTTypeIconFile</key>           <string>AppIcon</string>
-      <key>UTTypeTagSpecification</key>
-      <dict><key>public.filename-extension</key><array><string>srprofile</string></array></dict>
-    </dict>
-  </array>
-  <key>CFBundleDocumentTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleTypeName</key>         <string>Silent Route Profile</string>
-      <key>CFBundleTypeRole</key>         <string>Viewer</string>
-      <key>LSHandlerRank</key>            <string>Owner</string>
-      <key>LSItemContentTypes</key>       <array><string>$BUNDLE_ID.profile</string></array>
-    </dict>
-  </array>
+$DOCUMENT_TYPES
 </dict>
 </plist>
 EOF
@@ -124,8 +152,10 @@ EOF
 source scripts/signing.sh
 sign_begin
 trap sign_end EXIT
-codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.helper" --timestamp=none "$APP/Contents/MacOS/SilentRouteHelper"
-codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.cli" --timestamp=none "$APP/Contents/MacOS/sroute"
+if [ "$DEMO" = 0 ]; then
+  codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.helper" --timestamp=none "$APP/Contents/MacOS/SilentRouteHelper"
+  codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.cli" --timestamp=none "$APP/Contents/MacOS/sroute"
+fi
 # sing-box keeps its upstream ad-hoc signature: its sha256 is pinned and
 # re-signing would change it.
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"

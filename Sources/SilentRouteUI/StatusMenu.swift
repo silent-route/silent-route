@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import OSLog
 import SwiftUI
 
 /// The menu bar item's menu. A real menu, as the system's own (Wi-Fi,
@@ -51,7 +52,33 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
     /// Closes the menu if it is open (a window or an alert takes over).
     public func close() { menu.cancelTracking() }
 
-    public func menuNeedsUpdate(_ menu: NSMenu) { rebuild() }
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        Self.log.info("menu needs update")
+        rebuild()
+    }
+
+    public func menuWillOpen(_ menu: NSMenu) {
+        let mouse = NSEvent.mouseLocation
+        Self.log.info("menu opens, mouse \(Int(mouse.x), privacy: .public),\(Int(mouse.y), privacy: .public) on screen \(Self.screen(of: mouse), privacy: .public); screens \(NSScreen.screens.map { "\($0.frame)" }.joined(separator: " "), privacy: .public)")
+        // Where the menu's window is once it is up.
+        RunLoop.current.perform(inModes: [.eventTracking, .common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let w = self?.headerView.window else { return Self.log.info("menu window: none") }
+                Self.log.info("menu window \("\(w.frame)", privacy: .public) on screen \(w.screen.flatMap { NSScreen.screens.firstIndex(of: $0) } ?? -1, privacy: .public), visible \(w.isVisible, privacy: .public), on active space \(w.isOnActiveSpace, privacy: .public), level \(w.level.rawValue, privacy: .public), behavior \(w.collectionBehavior.rawValue, privacy: .public), app policy \(NSApp.activationPolicy().rawValue, privacy: .public)")
+            }
+        }
+    }
+
+    private static func screen(of p: NSPoint) -> Int {
+        NSScreen.screens.firstIndex { NSMouseInRect(p, $0.frame, false) } ?? -1
+    }
+
+    public func menuDidClose(_ menu: NSMenu) { Self.log.info("menu closed") }
+
+    /// Whether a click on the icon reaches the menu, and on which screen:
+    /// `log stream --level info --predicate 'subsystem == "org.silentroute.app"'`
+    /// (info messages are hidden without `--level info`; `log show` needs `--info`).
+    static let log = Logger(subsystem: "org.silentroute.app", category: "menu")
 
     // MARK: Items
 

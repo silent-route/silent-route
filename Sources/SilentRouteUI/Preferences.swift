@@ -11,6 +11,7 @@ public enum Preferences {
     public static let sessionCounterKey = "sessionCounter"
     public static let logsInBackupsKey = "logsInBackups"
     public static let logsIndexedKey = "logsIndexed"
+    public static let dockIconKey = "dockIcon"
 
     public enum Appearance: String, CaseIterable, Identifiable, Sendable {
         case system, light, dark
@@ -31,6 +32,20 @@ public enum Preferences {
         /// The helper keeps the VPN running without the app.
         case keepRunning
         public var id: Self { self }
+    }
+
+    /// When the app has a Dock icon. macOS shows a menu bar menu over
+    /// another app's full-screen window on a second display only for an
+    /// app without one — so "while a window is open" is the choice for
+    /// that, "always" the usual Mac app.
+    public enum DockIcon: String, CaseIterable, Identifiable, Sendable {
+        case always
+        case whileWindowOpen
+        public var id: Self { self }
+    }
+
+    @MainActor public static var dockIcon: DockIcon {
+        UserDefaults.standard.string(forKey: dockIconKey).flatMap(DockIcon.init) ?? .always
     }
 
     /// Which events become macOS notifications.
@@ -64,7 +79,10 @@ public enum Preferences {
     @MainActor public static var logsIndexed: Bool { UserDefaults.standard.bool(forKey: logsIndexedKey) }
 
     @MainActor public static func applyLogFolderSettings() {
+        #if !SR_DEMO
+        // The log folder is the real app's: the UI demo leaves it alone.
         LogStore.currentUser.apply(includeInBackups: logsInBackups, indexable: logsIndexed)
+        #endif
     }
 
     @MainActor public static var notifications: Notifications {

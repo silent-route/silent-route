@@ -19,6 +19,11 @@ public protocol HelperBackend: Sendable {
 
 extension HelperBackend {
     public var installedVersion: String? { nil }
+    /// Live speed measured by the backend itself; nil: read from sing-box's
+    /// clash API (the real helper).
+    public func speeds() -> AsyncStream<Speed>? { nil }
+    /// Whether the helper can be installed, updated or removed from here.
+    public var installs: Bool { true }
 }
 
 public struct XPCBackend: HelperBackend {
@@ -359,6 +364,9 @@ public final class AppModel {
 
     /// The exit status only: 0 when the helper answered and did it.
     nonisolated static func runInstalledCLIStatus(_ args: [String]) async -> Int32 {
+        #if SR_DEMO
+        return -1   // the UI demo never drives the real helper
+        #else
         await Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: installedCLI)
@@ -369,9 +377,13 @@ public final class AppModel {
             p.waitUntilExit()
             return p.terminationStatus
         }.value
+        #endif
     }
 
     nonisolated static func runInstalledCLI(_ args: [String]) async -> String {
+        #if SR_DEMO
+        return ""   // the UI demo never drives the real helper
+        #else
         await Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: installedCLI)
@@ -384,6 +396,7 @@ public final class AppModel {
             p.waitUntilExit()
             return String(decoding: data, as: UTF8.self)
         }.value
+        #endif
     }
 
     /// The state as an older helper's command line prints it.
@@ -499,6 +512,16 @@ public final class AppModel {
         guard traffic == nil else { return }
         traffic = Task { [weak self] in
             guard let self else { return }
+            if let own = self.backend.speeds() {
+                if self.uptimeSince != self.historySession {
+                    self.history = SpeedHistory()
+                    self.historySession = self.uptimeSince
+                }
+                self.sessionBytes = self.sessionBytes ?? Speed(down: 0, up: 0)
+                for await s in own { self.received(s) }
+                if !Task.isCancelled { self.traffic = nil }
+                return
+            }
             guard let r = try? await self.backend.send(.apiCredentials), let api = r.api else {
                 // Asked again on the next refresh, not left without speed
                 // for the rest of the connection.
@@ -528,19 +551,21 @@ public final class AppModel {
                 self.historySession = self.uptimeSince
             }
             await TrafficStream.run(port: api.port, secret: api.secret) { [weak self] s in
-                await MainActor.run {
-                    guard let self else { return }
-                    self.speed = s
-                    if let s { self.history.add(s, at: Date()) } else { self.history.pause(at: Date()) }
-                    if let s, var t = self.sessionBytes {
-                        t.down += s.down
-                        t.up += s.up
-                        self.sessionBytes = t
-                    }
-                }
+                await MainActor.run { self?.received(s) }
             }
             // Stopped from outside, `traffic` may be a newer stream's already.
             if !Task.isCancelled { self.traffic = nil }
+        }
+    }
+
+    /// A second's speed: shown, charted, and added to the session's bytes.
+    private func received(_ s: Speed?) {
+        speed = s
+        if let s { history.add(s, at: Date()) } else { history.pause(at: Date()) }
+        if let s, var t = sessionBytes {
+            t.down += s.down
+            t.up += s.up
+            sessionBytes = t
         }
     }
 
@@ -567,6 +592,7 @@ public final class AppModel {
     /// Runs the bundled installer as root through the standard administrator
     /// password prompt — macOS's own dialog; the app never sees the password.
     func runInstaller(_ args: [String]) async -> PrivilegedResult {
+        guard backend.installs else { return .failed("There is no helper to install in this build") }
         guard let script = Bundle.main.url(forResource: "install-helper", withExtension: "sh") else {
             return .failed("The installer is missing from the app bundle — rebuild the app")
         }

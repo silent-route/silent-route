@@ -38,6 +38,7 @@ Intel and Apple Silicon, macOS 14 Sonoma through macOS 27 Golden Gate.
 - Notifications when a route fails over, goes direct, is blocked or recovers.
 - Advanced options, off by default: tunnel MTU, multiplexing, TLS fragmentation for direct routes, UDP through a SOCKS5 proxy.
 - A native Mac app by Apple's Human Interface Guidelines: the VPN switch at the top of the sidebar, actions in the toolbar and the menu bar with shortcuts, Liquid Glass on macOS 26.
+- Settings › General › Show in Dock: always, or only while a window is open. macOS shows the menu bar menu over another app's full-screen window on a second display only for an app without a Dock icon.
 - The menu bar icon shows how the VPN is doing: circling arrows with an exclamation mark while it turns on and its servers are first checked; a blue planet when every route goes through the first server of its list; a yellow one when such a server doesn't answer (the menu says which, and whether its traffic is on a backup server, direct or blocked); orange arrows while it reconnects with no server answering.
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
@@ -113,6 +114,14 @@ Settings › Uninstall Silent Route…, the `Uninstall Silent Route.command` in 
 - **Failover:** every 10 seconds the helper measures the servers in use through the clash API and picks, per route, the first that answers. If sing-box exits, the pf rules stay and the helper reconnects with backoff.
 - **Integrity:** binaries are copied into root-owned directories, and sing-box's SHA-256 is checked against `singbox.pin` before each launch. Logs are written into the user's folder without following symlinks, as new 0600 files.
 - **Lists:** the helper downloads a profile's lists into a root-only folder, checks the ones profiles use daily (and removes those no profile uses any more), and swaps a file only after sing-box has read it whole; a running VPN picks up a new version without reconnecting.
+
+### sing-box version
+
+Silent Route ships sing-box 1.13.16 and stays on it for now. The current sing-box is 1.14 (1.14.11 in December 2026), and 1.15 is in beta.
+
+- **Hysteria2 on 1.14.** An earlier Silent Route release moved to sing-box 1.14. On some networks its Hysteria2 connections then dropped and reconnected over and over; 1.13.16 on the same networks did not. The likely cause is in quic-go, the QUIC library inside sing-box. Since 1.14, sing-box hands quic-go the UDP socket itself, so quic-go probes the path MTU with packets that may not be fragmented. When a router on the way replies that such a packet is too big, macOS reports it as an error on the next receive (`EMSGSIZE`, "message too long"), and quic-go treats any receive error on macOS as fatal: the whole QUIC connection closes, and every connection through that server with it. In quic-go as of December 2026 this is unchanged; newer versions only send a smaller first handshake packet after that error.
+- **DNS on 1.14.** sing-box 1.14 sets the system's interface DNS itself by default (the TUN's `dns_mode: hijack`). Silent Route points macOS's resolver at sing-box on its own and puts it back afterwards, so on 1.14 the TUN needs `dns_mode: disabled`.
+- **What moving up takes.** Hysteria2 servers get `disable_path_mtu_discovery` (and a 1200-byte first packet), the TUN gets `dns_mode: disabled`, and the build is tested on a network with a small MTU before it is released.
 
 Every connection Silent Route makes or lets through, DNS and the Wi-Fi login are described in [docs/network.md](docs/network.md) — in short, apart from your traffic only server checks, rule-set downloads, the login check and update checks go out; no telemetry. Design notes and test results: [docs/decisions.md](docs/decisions.md).
 

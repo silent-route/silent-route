@@ -12,6 +12,7 @@ public struct SettingsView: View {
     @State private var keepProfiles = true
     @AppStorage(Preferences.appearanceKey) private var appearance = Preferences.Appearance.system
     @AppStorage(Preferences.quitKey) private var quit = Preferences.Quit.disconnect
+    @AppStorage(Preferences.dockIconKey) private var dockIcon = Preferences.DockIcon.always
     @AppStorage(Preferences.checkUpdatesKey) private var checkUpdates = true
     @AppStorage(Preferences.updateIntervalKey) private var updateHours = Preferences.defaultUpdateInterval
     @AppStorage(Preferences.notificationsKey) private var notifications = Preferences.Notifications.routes
@@ -96,6 +97,17 @@ public struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
+            }
+            Section("Show in Dock") {
+                Picker("Show in Dock", selection: $dockIcon) {
+                    Text("Always").tag(Preferences.DockIcon.always)
+                    Text("While a window is open").tag(Preferences.DockIcon.whileWindowOpen)
+                }
+                .labelsHidden()
+                .pickerStyle(.radioGroup)
+                Text("With a Dock icon, macOS doesn't show the menu bar menu over another app's full-screen window on a second display. Without one, it opens everywhere.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section("Connection Time and Traffic") {
                 Picker("Connection Time and Traffic", selection: $sessionCounter) {

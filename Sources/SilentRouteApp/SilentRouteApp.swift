@@ -53,6 +53,13 @@ struct SilentRouteApp: App {
             CommandMenu("VPN") {
                 VPNMenu(model: delegate.model)
             }
+            #if SR_DEMO
+            CommandMenu("Demo") {
+                ForEach(DemoScenario.allCases, id: \.self) { s in
+                    Button(s.rawValue) { Task { await delegate.demo.set(s); await delegate.model.refresh() } }
+                }
+            }
+            #endif
             CommandGroup(before: .windowList) {
                 Button("Silent Route") { delegate.showMainWindow() }
                     .keyboardShortcut("0")
@@ -99,7 +106,13 @@ private struct VPNMenu: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static weak var shared: AppDelegate?
+    #if SR_DEMO
+    /// The UI demo build: a helper in memory instead of the real one.
+    let demo = DemoHelper()
+    lazy var model = AppModel(backend: DemoBackend(helper: demo))
+    #else
     let model = AppModel(backend: XPCBackend())
+    #endif
     private var statusItem: NSStatusItem?
     private var statusMenu: StatusMenu?
     private var mainWindow: NSWindow?
@@ -127,6 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         launchedAtLogin = Self.launchedAsLoginItem
         Preferences.applyAppearance()
         Preferences.applyLogFolderSettings()
+        // Before anything shows: no Dock icon blinking in and out at login
+        // when it is to show only with a window.
+        updateDockIcon(launching: true)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -134,6 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setUpStatusItem()
         // Started at login: stay in the menu bar, no window.
         if !launchedAtLogin { showMainWindow() }
+        updateDockIcon()
+        watchDockIcon()
         ready = true
         flushPendingOpens()
         Updater.shared.beforeInstall = { [model] in await model.resolveAllUnsaved(.update) }
@@ -245,7 +263,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             w.isDocumentEdited = !model.drafts.isEmpty
         }
         mainWindow?.makeKeyAndOrderFront(nil)
+        updateDockIcon()
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: Dock icon
+
+    /// Always, or while one of the app's windows is open
+    /// (`Preferences.DockIcon`): without one, macOS shows the menu bar menu
+    /// over another app's full-screen window on a second display too.
+    private func updateDockIcon(launching: Bool = false) {
+        // Hidden (⌘H), the app's windows are not visible but still open.
+        guard !NSApp.isHidden else { return }
+        // At launch there is no window yet: the main one is on its way,
+        // unless started at login.
+        let windowOpen = launching ? !launchedAtLogin
+            : NSApp.windows.contains { $0.styleMask.contains(.titled) && ($0.isVisible || $0.isMiniaturized) }
+        let want: NSApplication.ActivationPolicy = Preferences.dockIcon == .always || windowOpen ? .regular : .accessory
+        guard NSApp.activationPolicy() != want else { return }
+        NSApp.setActivationPolicy(want)
+    }
+
+    private func watchDockIcon() {
+        let nc = NotificationCenter.default
+        // A window that closes, or an alert or the update window that goes
+        // (ordered out, which posts no close), is still visible when it
+        // says so: looked at once it is gone.
+        for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.updateDockIcon() }
+            }
+        }
+        // Settings and the other windows that open by themselves.
+        nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateDockIcon() }
+        }
+        nc.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateDockIcon() }
+        }
     }
 
     /// The window's close button shows a dot while any profile has unsaved
@@ -260,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // MARK: Status item
+
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -368,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updater.resuming = false
             return
         }
-        if wanted { showUpdateWindow() } else { updateWindow?.orderOut(nil) }
+        if wanted { showUpdateWindow() } else { updateWindow?.orderOut(nil); updateDockIcon() }
     }
 
     private func showUpdateWindow() {
