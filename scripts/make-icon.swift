@@ -1,6 +1,7 @@
 // Draws the app icon: a white wireframe globe on a deep-blue-to-teal squircle.
 //
 //   swift scripts/make-icon.swift Resources/AppIcon.icns
+//   swift scripts/make-icon.swift --test-build OUT.icns   (with the test-build mark)
 //
 // Drawn in code rather than kept as a PNG so the icon can be changed with a
 // diff, and rebuilt without design tools.
@@ -91,6 +92,31 @@ func draw(in ctx: CGContext) {
     ctx.strokePath()
 }
 
+/// A test build's mark, so it is not taken for the release in the Dock or
+/// Finder: the quartered disc of crash-test and engineering test targets,
+/// yellow and grey quarters in turn, in the lower right.
+func drawTestMark(in ctx: CGContext) {
+    let c = CGPoint(x: 744, y: 280), r: CGFloat = 190, border: CGFloat = 14
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 14, color: CGColor(gray: 0, alpha: 0.35))
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+    ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+    ctx.restoreGState()
+    let yellow = CGColor(red: 1.0, green: 0.80, blue: 0.0, alpha: 1)
+    let grey = CGColor(red: 0.33, green: 0.34, blue: 0.36, alpha: 1)
+    let inner = r - border
+    for q in 0..<4 {
+        let start = CGFloat(q) * .pi / 2
+        ctx.move(to: c)
+        ctx.addArc(center: c, radius: inner, startAngle: start, endAngle: start + .pi / 2, clockwise: false)
+        ctx.closePath()
+        ctx.setFillColor(q % 2 == 0 ? yellow : grey)
+        ctx.fillPath()
+    }
+}
+
+var testBuild = false
+
 func png(pixels: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -98,12 +124,14 @@ func png(pixels: Int) -> Data {
     let ctx = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
     ctx.scaleBy(x: CGFloat(pixels) / size, y: CGFloat(pixels) / size)
     draw(in: ctx)
+    if testBuild { drawTestMark(in: ctx) }
     return rep.representation(using: .png, properties: [:])!
 }
 
-let args = CommandLine.arguments
+var args = CommandLine.arguments
+if let i = args.firstIndex(of: "--test-build") { testBuild = true; args.remove(at: i) }
 guard args.count == 2 else {
-    FileHandle.standardError.write("usage: make-icon.swift OUT.icns\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: make-icon.swift [--test-build] OUT.icns\n".data(using: .utf8)!)
     exit(2)
 }
 let out = URL(fileURLWithPath: args[1])

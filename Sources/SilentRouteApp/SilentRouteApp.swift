@@ -37,6 +37,8 @@ struct SilentRouteApp: App {
                 Divider()
                 Button("Export Profile…") { delegate.command(.exportProfile) }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
+                Divider()
+                DeleteProfileCommand()
             }
             // View: the sidebar's pages.
             CommandGroup(before: .sidebar) {
@@ -60,6 +62,19 @@ struct SilentRouteApp: App {
                 Button("Silent Route Help") { delegate.openHelp() }
             }
         }
+    }
+}
+
+/// File › Delete Profile… (⌘⌫), as Finder's Move to Trash: for the
+/// profile selected in the sidebar while the sidebar has the focus; off
+/// otherwise, so a text field keeps ⌘⌫ for itself.
+private struct DeleteProfileCommand: View {
+    @FocusedValue(\.deleteProfile) private var delete
+
+    var body: some View {
+        Button("Delete Profile…") { delete?() }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(delete == nil)
     }
 }
 

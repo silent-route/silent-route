@@ -9,7 +9,6 @@ public struct MainWindow: View {
     @State private var selection: Item?
     @State private var importing = false
     @State private var exporting: ProfileDocument?
-    @State private var deleting: Profile?
     /// Revert asked for: the profile whose changes would be discarded.
     @State private var reverting: Profile?
     @State private var dropTargeted = false
@@ -80,14 +79,6 @@ public struct MainWindow: View {
                       document: exporting, contentType: .silentRouteProfile,
                       defaultFilename: exporting?.profile.name ?? "Profile") { result in
             if case .failure(let e) = result { model.notice = .init("Not saved: \(e.localizedDescription)", isError: true) }
-        }
-        .confirmationDialog("Delete the profile “\(deleting?.name ?? "")”?", isPresented: Binding(
-            get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let p = deleting { Task { await model.delete(p.id) } }
-            }
-        } message: {
-            Text("Its exits and rules are deleted too. This cannot be undone — export it to a file first if you may need it.")
         }
         .confirmationDialog("Discard the changes to “\(reverting?.name ?? "")”?", isPresented: Binding(
             get: { reverting != nil }, set: { if !$0 { reverting = nil } }), titleVisibility: .visible) {
@@ -160,17 +151,38 @@ public struct MainWindow: View {
                                                              : "Press Return or double-click to make this profile active")
                 }
                 if model.library.profiles.isEmpty && model.helper == .ready {
-                    Button("New Profile") { Task { if let id = await model.newProfile() { selection = .profile(id) } } }
+                    // Nothing to turn on yet: say what to do, where the
+                    // profiles will be.
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("No profiles yet. To use the VPN, create a profile or import one from a file.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 12) {
+                            Button("New Profile") { newProfile() }
+                            Button("Import…") { importing = true }
+                        }
                         .buttonStyle(.link)
+                    }
+                    .padding(.vertical, 4)
+                    .selectionDisabled()
                 }
             }
         }
         .listStyle(.sidebar)
+        // File › Delete Profile… (⌘⌫) while the list has the focus — not
+        // while a text field has it, where ⌘⌫ deletes to the line's start.
+        .focusedValue(\.deleteProfile, deleteSelected)
         // Return or a double-click on a profile makes it active (the list's
         // primary action, as opening a file in Finder); right-click menus.
         .contextMenu(forSelectionType: Item.self) { items in
             if items.count == 1, case .profile(let id)? = items.first, let p = model.library.profile(id) {
                 contextMenu(p)
+            } else if items.isEmpty, model.helper == .ready {
+                // A right-click on the list's empty space, as Finder offers
+                // New Folder there.
+                Button("New Profile") { newProfile() }
+                Button("Import Profile…") { importing = true }
             }
         } primaryAction: { items in
             guard items.count == 1, case .profile(let id)? = items.first, id != model.library.activeID else { return }
@@ -189,7 +201,12 @@ public struct MainWindow: View {
         Button("Duplicate") { Task { if let id = await model.duplicate(p) { selection = .profile(id) } } }
         Button("Export…") { exporting = ProfileDocument(profile: p) }
         Divider()
-        Button("Delete…", role: .destructive) { deleting = p }
+        Button("New Profile") { newProfile() }
+        Divider()
+        Button("Delete…", role: .destructive) { confirmDelete(p) }
+            .disabled(model.inUse(p.id))
+            .help(model.inUse(p.id) ? "In use: turn the VPN off or switch to another profile first" : "")
+            .keyboardShortcut(.delete, modifiers: .command)
     }
 
     // MARK: Detail
@@ -279,6 +296,57 @@ public struct MainWindow: View {
     private func revert(_ id: Profile.ID) {
         guard model.hasUnsavedChanges(id) else { return }
         reverting = model.edited(id)
+    }
+
+    /// Asks to delete the profile selected in the sidebar; nil without one.
+    private var deleteSelected: DeleteProfileAction? {
+        guard model.helper == .ready, let id = selectedProfile, model.library.profile(id) != nil else { return nil }
+        // The profile is looked up when the command runs, not when the
+        // sidebar last drew: the selection may have moved since.
+        return DeleteProfileAction {
+            guard let id = selectedProfile, let p = model.library.profile(id) else { return }
+            confirmDelete(p)
+        }
+    }
+
+    /// Asks before deleting: the system's alert, as a sheet, with Delete
+    /// the default button (Return), Cancel on Esc. The profile the VPN runs
+    /// can't go: then the alert says so, rather than ⌘⌫ doing nothing.
+    private func confirmDelete(_ p: Profile) {
+        if model.inUse(p.id) {
+            let alert = NSAlert()
+            alert.messageText = "“\(p.name)” is in use"
+            alert.informativeText = "Turn the VPN off or switch to another profile, then delete it."
+            alert.addButton(withTitle: "OK")
+            if let w = NSApp.keyWindow ?? NSApp.mainWindow { alert.beginSheetModal(for: w) } else { alert.runModal() }
+            return
+        }
+        let alert = Self.deleteAlert(p.name)
+        let done: (NSApplication.ModalResponse) -> Void = { r in
+            guard r == .alertFirstButtonReturn else { return }
+            Task { await model.delete(p.id) }
+        }
+        if let w = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: w, completionHandler: done)
+        } else {
+            done(alert.runModal())
+        }
+    }
+
+    /// The confirmation: Delete is the default button, so ⌘⌫ then Return
+    /// deletes without the mouse. Not marked destructive: NSAlert takes
+    /// Return away from a destructive button.
+    static func deleteAlert(_ name: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete the profile “\(name)”?"
+        alert.informativeText = "Its exits and rules are deleted too. This cannot be undone — export it to a file first if you may need it."
+        let delete = alert.addButton(withTitle: "Delete")
+        delete.keyEquivalent = "\r"
+        // Red, as a destructive button is, while staying the default one.
+        delete.bezelColor = .systemRed
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        return alert
     }
 
     private func newProfile() {
@@ -430,9 +498,19 @@ struct ConnectionCard: View {
                     .lineLimit(3)
             }
             if let n = model.notice {
-                Text(n.text).font(.caption).foregroundStyle(n.isError ? .red : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineLimit(4)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(n.text).font(.caption).foregroundStyle(n.isError ? .red : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(4)
+                    if n.isError {
+                        Spacer(minLength: 0)
+                        Button { model.notice = nil } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.tertiary)
+                            .help("Close")
+                            .accessibilityLabel("Close the message")
+                    }
+                }
             }
             if model.captivePending {
                 CaptiveBanner(model: model)
@@ -556,6 +634,24 @@ private struct WindowTitle: NSViewRepresentable {
 }
 
 /// Commands from the menu bar that act on the main window.
+/// File › Delete Profile…: what the window's sidebar offers while it has
+/// the focus and a profile is selected.
+public struct DeleteProfileAction {
+    let run: @MainActor () -> Void
+    @MainActor public func callAsFunction() { run() }
+}
+
+private struct DeleteProfileKey: FocusedValueKey {
+    typealias Value = DeleteProfileAction
+}
+
+extension FocusedValues {
+    public var deleteProfile: DeleteProfileAction? {
+        get { self[DeleteProfileKey.self] }
+        set { self[DeleteProfileKey.self] = newValue }
+    }
+}
+
 public enum WindowCommand: String, Sendable {
     case newProfile, importProfile, exportProfile, showMonitor, showLogs, showActiveProfile, saveProfile, revertProfile
 

@@ -65,6 +65,10 @@ for p in "${PRODUCTS[@]}"; do
 done
 
 cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
+# A test build's icon carries a red mark (make-icon.swift --test-build).
+if [ "$APP_NAME" != "Silent Route" ]; then
+  swift scripts/make-icon.swift --test-build "$APP/Contents/Resources/AppIcon.icns"
+fi
 cp Resources/sing-box/LICENSE "$APP/Contents/Resources/sing-box/LICENSE"
 install -m 0755 Resources/install-helper.sh "$APP/Contents/Resources/"
 install -m 0755 Resources/sing-box/sing-box-darwin-arm64 Resources/sing-box/sing-box-darwin-amd64 \

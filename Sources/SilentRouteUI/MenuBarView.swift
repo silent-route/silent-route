@@ -60,7 +60,10 @@ public struct MenuBarHeader: View {
             .padding(.horizontal, 14)
             .padding(.top, 8)
             .padding(.bottom, 6)
-            .frame(minWidth: StatusMenu.width, idealWidth: StatusMenu.width, maxWidth: .infinity, alignment: .leading)
+            // Pinned to the top: while the menu catches up with a new height,
+            // the top row (the switch) stays put; rows come and go below.
+            .frame(minWidth: StatusMenu.width, idealWidth: StatusMenu.width, maxWidth: .infinity,
+                   maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func header(_ look: PhaseLook) -> some View {

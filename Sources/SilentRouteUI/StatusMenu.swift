@@ -103,20 +103,28 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
 
         switch model.helper {
         case .ready:
-            var profiles: [NSMenuItem] = [.sectionHeader(title: "Profile")]
+            // The profiles in a submenu, the menu's own drop-down: the menu
+            // stays short however many there are.
             if model.library.profiles.isEmpty {
-                profiles.append(item("Create Profile…") { [weak self] in self?.openMain() })
+                section([item("Create Profile…", symbol: "plus") { [weak self] in self?.openMain() }])
             } else {
                 let active = model.library.activeID ?? model.library.profiles[0].id
+                let list = NSMenu()
                 for p in model.library.profiles {
                     let i = item(p.name) { [weak self] in Task { await self?.model.activate(p.id) } }
                     i.representedObject = p.id
                     i.state = p.id == active ? .on : .off
                     i.isEnabled = !changing
-                    profiles.append(i)
+                    list.addItem(i)
                 }
+                let name = model.library.profiles.first { $0.id == active }?.name ?? ""
+                let profiles = NSMenuItem(title: "Profile: \(name)", action: nil, keyEquivalent: "")
+                profiles.image = NSImage(systemSymbolName: "person.crop.rectangle.stack", accessibilityDescription: nil)
+                // Its signature (see `signature`) changes with the list.
+                profiles.representedObject = list.items.map { "\($0.title)\($0.state.rawValue)\($0.isEnabled)" }.joined(separator: "|")
+                profiles.submenu = list
+                section([profiles])
             }
-            section(profiles)
             if model.helperOutdated {
                 section([item("Update Helper to This Version…", symbol: "arrow.triangle.2.circlepath", enabled: !model.busy) { [weak self] in
                     Task { await self?.model.installHelper() }

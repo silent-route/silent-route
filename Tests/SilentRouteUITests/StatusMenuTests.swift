@@ -64,4 +64,35 @@ private struct Grows: View {
         #expect(view.fittingSize.width == StatusMenu.width)
         #expect(view.intrinsicContentSize.width == StatusMenu.width)
     }
+
+    /// In a frame taller than it needs (the menu has not caught up yet),
+    /// the header keeps its first row at the top instead of centring.
+    @Test func theTopRowStaysAtTheTop() {
+        struct Quiet: HelperBackend {
+            var isInstalled: Bool { true }
+            func send(_ request: IPC.Request) async throws -> IPC.Response { IPC.Response() }
+        }
+        let model = AppModel(preview: Quiet(), helper: .ready, status: VPNStatus(phase: .off),
+                             library: ProfileLibrary(profiles: [Profile(name: "Home")]))
+        let view = NSHostingView(rootView: MenuBarHeader(model: model))
+        let natural = view.fittingSize
+        #expect(natural.height < 100)
+        func topOfContent(in height: CGFloat) -> CGFloat? {
+            view.frame = NSRect(x: 0, y: 0, width: natural.width, height: height)
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            // The first row from the top with anything drawn in it.
+            for y in 0..<rep.pixelsHigh {
+                for x in stride(from: 0, to: rep.pixelsWide, by: 2) where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.2 {
+                    return CGFloat(y) / CGFloat(rep.pixelsHigh) * height
+                }
+            }
+            return nil
+        }
+        let snug = topOfContent(in: natural.height)
+        let tall = topOfContent(in: natural.height + 60)
+        #expect(snug != nil && tall != nil)
+        if let snug, let tall { #expect(abs(tall - snug) < 2) }
+    }
 }

@@ -126,8 +126,18 @@ public final class AppModel {
     public var busy: Bool { inFlight > 0 }
     /// Commands in flight: turning off while turning on is two at once.
     private var inFlight = 0
-    /// The last thing that went wrong on a user action, shown until the next one.
-    public var notice: Notice?
+    /// The outcome of the last user action: what went wrong, until the next
+    /// action or until closed; what went right, for a few seconds.
+    public var notice: Notice? {
+        didSet {
+            guard let n = notice, !n.isError, n != oldValue else { return }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(Self.noticeSeconds))
+                if self?.notice?.id == n.id { self?.notice = nil }
+            }
+        }
+    }
+    static var noticeSeconds: Double = 6
 
     public struct Notice: Equatable, Identifiable {
         public var id = UUID()
@@ -233,6 +243,8 @@ public final class AppModel {
     func run(_ request: IPC.Request, success: String? = nil) async -> Bool {
         inFlight += 1
         defer { inFlight -= 1 }
+        // A new action: the last one's outcome no longer applies.
+        notice = nil
         do {
             apply(try await backend.send(request))
             if let success { notice = Notice(success, isError: false) }
@@ -451,6 +463,12 @@ public final class AppModel {
             notice = .init(error.localizedDescription, isError: true)
             return error.localizedDescription
         }
+    }
+
+    /// The VPN runs this profile: it cannot be deleted now (the helper
+    /// refuses too).
+    public func inUse(_ id: Profile.ID) -> Bool {
+        id == library.activeID && status.phase != .off && !otherUsersVPN
     }
 
     public func delete(_ id: Profile.ID) async {

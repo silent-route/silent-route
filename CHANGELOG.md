@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.1-beta
+
+- **Profiles in a submenu of the menu bar menu.** Profile: <name> opens the list, with the active one checked: the menu stays short however many profiles there are.
+- **New Profile from a right-click** on the sidebar's profiles, also on its empty space (with Import Profile… there), not only from the toolbar's + button.
+- **⌘⌫ deletes the selected profile** (File › Delete Profile…) while the sidebar has the focus, after asking; Return confirms, Esc cancels. In a text field ⌘⌫ still deletes to the start of the line.
+- **Messages under the switch say how the last action went, and go.** An error stayed there, and in the menu bar menu, until the VPN was next switched — long after the action it was about. Now any new action replaces it, an error has a close button, and a success goes after a few seconds.
+- **The profile in use can't be deleted by mistake.** While the VPN runs it, Delete… in its right-click menu is off, saying why, and ⌘⌫ says why instead of asking to confirm a deletion that would fail.
+- **With no profiles yet**, the sidebar says that the VPN needs one, with New Profile and Import… right there.
+- **The switch no longer jumps when the VPN turns off from the menu bar menu.** While the menu caught up with the header's new height, the header's content was centred in the old one for a moment; it now stays at the top.
+
 ## 1.9.0-beta
 
 - **The VPN turns on whatever the servers.** It no longer waits for them, nor refuses to turn on when none answers: the rules are what matters, and they hold at once. Each route moves to the first of its servers that answers as soon as they are checked. If none answers, the VPN stays on and shows Reconnecting, keeps trying, and blocks what the kill switches block meanwhile; on a Wi-Fi that wants a login, the login page opens the way it does on a reconnect.
