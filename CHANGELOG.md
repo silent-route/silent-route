@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.9.3-beta
+
+- **The menu bar menu opens over full-screen apps on any display, and the Dock icon stays.** In 1.9.2 this took giving up the Dock icon (Show in Dock › While a window is open): macOS keeps the windows of an app with a Dock icon, a menu bar menu among them, out of another app's full-screen space. The system's own menu bar items (Wi-Fi, Battery, Focus) don't have that problem because they belong to background agents with no Dock icon. Silent Route now does the same: the menu bar item lives in a small agent of its own, Silent Route Menu, inside the app (`Contents/Helpers`). It is still the system's menu, as since 1.8.0, so it looks and works as before.
+  - The app starts the agent and stays the one place where things happen: the agent shows the app's state and hands every click back to it. Unsaved changes, alerts, updates and quitting work as they did. The agent doesn't talk to the helper, and nothing but the app can talk to the agent.
+  - If the agent crashes or stops answering, the app starts it again within seconds (a wake from sleep is not taken for a hang). If it keeps failing, the app shows the menu bar item itself, as before (without the full-screen part), and tries the agent again a few minutes later. The agent quits with the app.
+  - Replacing the app while it runs (dragging a new version over it) leaves the menu bar item to the app until it is relaunched, rather than running a newer agent against an older app.
+  - What you may notice: a second process, Silent Route Menu, in Activity Monitor (and, on macOS 26, under that name in System Settings › Menu Bar). If you had moved the icon with ⌘-drag, it goes back to its default place once.
+  - While one of the app's alerts or sheets is open, clicks in the menu wait for it rather than act behind it, as when the menu was the app's own. A click is also checked against what the app shows at that moment, so a menu opened a second earlier can't start what the app no longer offers.
+- **Show in Dock is now only about the Dock icon.** Always (the default) or While a window is open; the menu opens over full-screen apps either way.
+- **Settings › General in a new order:** Appearance, Open at login, When Silent Route Quits, Keyboard Shortcuts, Connection Time and Traffic, Show in Dock.
+- A speed check in the tests no longer fails on a slow CI machine (1.9.2-beta's CI run failed on it; the app itself was not affected).
+
 ## 1.9.2-beta
 
 - **Show in Dock: Always or While a window is open** (Settings › General). With a full-screen app on a second display, a click on the menu bar icon there seemed to do nothing. The menu did open, in the right place, but macOS keeps the windows of an app with a Dock icon out of another app's full-screen space, and a menu bar menu is such a window. No window setting changes that (tried: `fullScreenAuxiliary`, `canJoinAllApplications`); only apps without a Dock icon, or a panel of their own in place of the system menu, get in. A panel of our own is what Silent Route had before 1.8.0 and gave up because of macOS 26, so the system menu stays, and the choice is yours: with While a window is open, the Dock icon shows while a window of the app (the main one, Settings) is open, and the menu opens everywhere, over full-screen apps on any display. Always, the default, keeps the Dock icon as before.

@@ -4,6 +4,11 @@ import SwiftUI
 /// The app's own settings, kept in UserDefaults. Profiles (everything about
 /// the network) live in the helper; these are only about the app.
 public enum Preferences {
+    /// Where they are kept: the app's own defaults; in the menu bar agent,
+    /// the app's (`UserDefaults(suiteName:)` with the app's bundle id), so
+    /// both read the same settings.
+    @MainActor public static var store = UserDefaults.standard
+
     public static let appearanceKey = "appearance"
     public static let quitKey = "quitBehavior"
     public static let checkUpdatesKey = "checkForUpdates"
@@ -34,10 +39,9 @@ public enum Preferences {
         public var id: Self { self }
     }
 
-    /// When the app has a Dock icon. macOS shows a menu bar menu over
-    /// another app's full-screen window on a second display only for an
-    /// app without one — so "while a window is open" is the choice for
-    /// that, "always" the usual Mac app.
+    /// When the app has a Dock icon: always, as the usual Mac app, or only
+    /// while one of its windows is open. The menu bar item is the agent's
+    /// (MenuLink.swift) and works either way.
     public enum DockIcon: String, CaseIterable, Identifiable, Sendable {
         case always
         case whileWindowOpen
@@ -45,7 +49,7 @@ public enum Preferences {
     }
 
     @MainActor public static var dockIcon: DockIcon {
-        UserDefaults.standard.string(forKey: dockIconKey).flatMap(DockIcon.init) ?? .always
+        store.string(forKey: dockIconKey).flatMap(DockIcon.init) ?? .always
     }
 
     /// Which events become macOS notifications.
@@ -70,13 +74,13 @@ public enum Preferences {
     }
 
     @MainActor public static var sessionCounter: SessionCounter {
-        UserDefaults.standard.string(forKey: sessionCounterKey).flatMap(SessionCounter.init) ?? .connection
+        store.string(forKey: sessionCounterKey).flatMap(SessionCounter.init) ?? .connection
     }
 
     /// Session logs in Time Machine backups, and in Spotlight. Both off by
     /// default: a log names sites and servers.
-    @MainActor public static var logsInBackups: Bool { UserDefaults.standard.bool(forKey: logsInBackupsKey) }
-    @MainActor public static var logsIndexed: Bool { UserDefaults.standard.bool(forKey: logsIndexedKey) }
+    @MainActor public static var logsInBackups: Bool { store.bool(forKey: logsInBackupsKey) }
+    @MainActor public static var logsIndexed: Bool { store.bool(forKey: logsIndexedKey) }
 
     @MainActor public static func applyLogFolderSettings() {
         #if !SR_DEMO
@@ -86,19 +90,19 @@ public enum Preferences {
     }
 
     @MainActor public static var notifications: Notifications {
-        UserDefaults.standard.string(forKey: notificationsKey).flatMap(Notifications.init) ?? .routes
+        store.string(forKey: notificationsKey).flatMap(Notifications.init) ?? .routes
     }
 
     @MainActor public static var appearance: Appearance {
-        UserDefaults.standard.string(forKey: appearanceKey).flatMap(Appearance.init) ?? .system
+        store.string(forKey: appearanceKey).flatMap(Appearance.init) ?? .system
     }
 
     @MainActor public static var quit: Quit {
-        UserDefaults.standard.string(forKey: quitKey).flatMap(Quit.init) ?? .disconnect
+        store.string(forKey: quitKey).flatMap(Quit.init) ?? .disconnect
     }
 
     @MainActor public static var checkForUpdates: Bool {
-        UserDefaults.standard.object(forKey: checkUpdatesKey) as? Bool ?? true
+        store.object(forKey: checkUpdatesKey) as? Bool ?? true
     }
 
     public static let updateIntervalKey = "updateCheckHours"
@@ -109,16 +113,19 @@ public enum Preferences {
     public static let defaultUpdateInterval = 6
 
     @MainActor public static var updateCheckHours: Int {
-        let h = UserDefaults.standard.integer(forKey: updateIntervalKey)
+        let h = store.integer(forKey: updateIntervalKey)
         return updateIntervals.contains(h) ? h : defaultUpdateInterval
     }
 
     /// Applies the chosen theme to every window, the menu bar panel included.
+    /// Only when it changes: setting it redraws every window.
     @MainActor public static func applyAppearance(_ a: Appearance = appearance) {
-        switch a {
-        case .system: NSApp.appearance = nil
-        case .light: NSApp.appearance = NSAppearance(named: .aqua)
-        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        let name: NSAppearance.Name? = switch a {
+        case .system: nil
+        case .light: .aqua
+        case .dark: .darkAqua
         }
+        guard NSApp.appearance?.name != name else { return }
+        NSApp.appearance = name.flatMap(NSAppearance.init(named:))
     }
 }

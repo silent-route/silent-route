@@ -38,7 +38,7 @@ Intel and Apple Silicon, macOS 14 Sonoma through macOS 27 Golden Gate.
 - Notifications when a route fails over, goes direct, is blocked or recovers.
 - Advanced options, off by default: tunnel MTU, multiplexing, TLS fragmentation for direct routes, UDP through a SOCKS5 proxy.
 - A native Mac app by Apple's Human Interface Guidelines: the VPN switch at the top of the sidebar, actions in the toolbar and the menu bar with shortcuts, Liquid Glass on macOS 26.
-- Settings › General › Show in Dock: always, or only while a window is open. macOS shows the menu bar menu over another app's full-screen window on a second display only for an app without a Dock icon.
+- The menu bar menu opens over other apps' full-screen windows too, on any display, while the app keeps its Dock icon: the menu bar item lives in a small agent of its own (see Design). Settings › General › Show in Dock: always, or only while a window is open.
 - The menu bar icon shows how the VPN is doing: circling arrows with an exclamation mark while it turns on and its servers are first checked; a blue planet when every route goes through the first server of its list; a yellow one when such a server doesn't answer (the menu says which, and whether its traffic is on a backup server, direct or blocked); orange arrows while it reconnects with no server answering.
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
@@ -113,6 +113,7 @@ Settings › Uninstall Silent Route…, the `Uninstall Silent Route.command` in 
 - **Direct by address:** the TUN leaves a direct route's addresses out of its routes, and pf lets the same ones out; both come from one snapshot of the lists, taken at each start. Emergency Restore removes whatever routes a killed sing-box left.
 - **Failover:** every 10 seconds the helper measures the servers in use through the clash API and picks, per route, the first that answers. If sing-box exits, the pf rules stay and the helper reconnects with backoff.
 - **Integrity:** binaries are copied into root-owned directories, and sing-box's SHA-256 is checked against `singbox.pin` before each launch. Logs are written into the user's folder without following symlinks, as new 0600 files.
+- **Menu bar agent:** macOS lets only apps without a Dock icon show menus over another app's full-screen window — the system's own menu bar items belong to such agents too. So the menu bar item lives in `Silent Route Menu.app` (`Contents/Helpers`, `LSUIElement`), which the app starts with one end of a socket pair as its standard input; nothing else can talk on it. The agent only shows the app's state and hands every click back; the app stays the one place where things happen (unsaved changes, alerts, updates), so the agent never talks to the helper. An agent that crashes or hangs is restarted; if it keeps failing, the app shows the item itself, as before. The agent quits with the app.
 - **Lists:** the helper downloads a profile's lists into a root-only folder, checks the ones profiles use daily (and removes those no profile uses any more), and swaps a file only after sing-box has read it whole; a running VPN picks up a new version without reconnecting.
 
 ### sing-box version
@@ -154,6 +155,7 @@ Releases are built by GitHub Actions on a `v*` tag.
 | `Sources/VPNHelperKit` | helper state machine, pfctl / sing-box / network adapters |
 | `Sources/SilentRouteHelper` | helper executable |
 | `Sources/SilentRouteUI`, `Sources/SilentRouteApp` | app |
+| `Sources/SilentRouteMenu` | menu bar agent |
 | `Sources/sroute` | CLI |
 | `Resources/install-helper.sh` | install, update, uninstall |
 

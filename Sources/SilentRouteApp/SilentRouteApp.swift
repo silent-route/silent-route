@@ -8,9 +8,10 @@ import SwiftUI
 // Quitting turns the VPN off (after asking) unless Settings say to keep it
 // running.
 //
-// The window and the status item are AppKit-owned (SwiftUI inside): the
-// status item's menu opens on both mouse buttons, which MenuBarExtra's does
-// not, and the window must be openable from it at any time.
+// The window is AppKit-owned (SwiftUI inside), so the menu bar item can
+// open it at any time. The item itself is in an agent app of ours, Silent
+// Route Menu (MenuLink.swift): with no Dock icon, its menu opens over other
+// apps' full-screen windows too, while this app keeps its Dock icon.
 
 @main
 struct SilentRouteApp: App {
@@ -113,8 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #else
     let model = AppModel(backend: XPCBackend())
     #endif
-    private var statusItem: NSStatusItem?
-    private var statusMenu: StatusMenu?
+    private var menuAgent: MenuAgentHost?
     private var mainWindow: NSWindow?
     private var updateWindow: NSWindow?
     private var launchedAtLogin = false
@@ -147,7 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.startPolling()
-        setUpStatusItem()
+        let agent = MenuAgentHost(model: model) { [weak self] in self?.perform($0) }
+        menuAgent = agent
+        agent.start()
         // Started at login: stay in the menu bar, no window.
         if !launchedAtLogin { showMainWindow() }
         updateDockIcon()
@@ -188,9 +190,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !model.unsavedProfiles.isEmpty || vpnNeedsTurningOff else { return .terminateNow }
         // Only readable while the quit event is being handled.
         let systemQuit = Self.isSystemQuit
-        let reply = OneShot { sender.reply(toApplicationShouldTerminate: $0) }
+        let reply = OneShot { [weak self] quit in
+            // Not quitting after all: neither is a logout this was part of.
+            if !quit { self?.menuAgent?.quitCancelled() }
+            sender.reply(toApplicationShouldTerminate: quit)
+        }
         Task {
-            statusMenu?.close()
+            menuAgent?.closeMenu()
             guard await model.resolveAllUnsaved(.quit) else {
                 // A save that failed says why in the window.
                 if !model.unsavedProfiles.isEmpty { showMainWindow() }
@@ -238,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static let defaultWidth: CGFloat = 1040
 
     func showMainWindow() {
-        statusMenu?.close()
+        menuAgent?.closeMenu()
         if mainWindow == nil {
             let host = NSHostingController(rootView: MainWindow(model: model).frame(minWidth: 780, minHeight: 540))
             host.sceneBridgingOptions = [.toolbars, .title]
@@ -270,8 +276,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: Dock icon
 
     /// Always, or while one of the app's windows is open
-    /// (`Preferences.DockIcon`): without one, macOS shows the menu bar menu
-    /// over another app's full-screen window on a second display too.
+    /// (`Preferences.DockIcon`). Only about the Dock: the menu bar item is
+    /// the agent's (MenuLink.swift) and opens over full-screen apps either way.
     private func updateDockIcon(launching: Bool = false) {
         // Hidden (⌘H), the app's windows are not visible but still open.
         guard !NSApp.isHidden else { return }
@@ -314,43 +320,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mainWindow?.isDocumentEdited = edited
     }
 
-    // MARK: Status item
+    // MARK: Menu bar item
 
-
-    private func setUpStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menu = StatusMenu(model: model,
-                              openMain: { [weak self] in self?.showMainWindow() },
-                              emergencyRestore: { [weak self] in self?.confirmEmergencyRestore() })
-        item.menu = menu.menu
-        statusItem = item
-        statusMenu = menu
-        updateIcon()
+    /// A click in the menu bar item's menu. The menu is the agent's, in a
+    /// process of its own, so it works while this app shows an alert, and
+    /// what it showed may be a moment old: what a control of the app's own
+    /// would not take now is not done.
+    private func perform(_ a: MenuAction) {
+        guard !quitting else { return }
+        // An alert is up, or a sheet: it is answered first (a modal alert
+        // held the menu when it was the app's); it is brought forward.
+        if let alert = NSApp.modalWindow ?? NSApp.windows.lazy.compactMap(\.attachedSheet).first {
+            alert.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let changing = model.busy || [.connecting, .stopping].contains(model.status.phase)
+        switch a {
+        case .setOn(let on):
+            guard model.switchTakesClicks else { return }
+            model.setOnFromMenu(on)
+        case .activate(let id):
+            guard model.helper == .ready, !changing else { return }
+            Task { await model.activate(id) }
+        case .installHelper:
+            guard !model.busy, model.helper != .ready || model.helperOutdated else { return }
+            Task { await model.installHelper() }
+        case .openMain: showMainWindow()
+        case .emergencyRestore: confirmEmergencyRestore()
+        case .quit: NSApp.terminate(nil)
+        case .installUpdate:
+            guard model.menuUpdate.available != nil else { return }
+            Task { await Updater.shared.install() }
+        case .captiveLogin:
+            guard model.captivePending else { return }
+            CaptiveLoginWindow.shared.show(model: model)
+        }
     }
 
-    /// Re-renders the icon whenever the state it shows changes: in the
-    /// menu bar's own colour, or tinted (`PhaseLook.tint`).
-    private func updateIcon() {
-        let (symbol, tint) = withObservationTracking {
-            (model.statusSymbol, model.statusIconTint)
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.updateIcon() }
-        }
-        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Silent Route")
-        if let tint {
-            image = image?.withSymbolConfiguration(.init(paletteColors: [tint]))
-            image?.isTemplate = false
-        } else {
-            image?.isTemplate = true
-        }
-        statusItem?.button?.image = image
+    func applicationWillTerminate(_ notification: Notification) {
+        menuAgent?.stop()
     }
 
     // MARK: Emergency restore and updates from the menu
 
     func confirmEmergencyRestore() {
         guard model.canTurnOff else { return }
-        statusMenu?.close()
+        menuAgent?.closeMenu()
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -442,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             updateWindow = w
         }
         guard updateWindow?.isVisible == false else { return }
-        statusMenu?.close()
+        menuAgent?.closeMenu()
         updateWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

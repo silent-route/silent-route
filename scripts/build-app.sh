@@ -11,6 +11,7 @@
 #   Contents/MacOS/SilentRoute             the app
 #   Contents/MacOS/SilentRouteHelper       root helper (copied out at install)
 #   Contents/MacOS/sroute                    command line
+#   Contents/Helpers/Silent Route Menu.app   the menu bar item (agent app, no Dock icon)
 #   Contents/Resources/install-helper.sh  run as root by the app
 #   Contents/Resources/sing-box/          pinned binaries for both CPUs, their licence
 
@@ -60,13 +61,17 @@ VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "$FULL_VERSIO
 UPDATE_REPOSITORY=${SR_UPDATE_REPOSITORY:-${UPDATE_REPOSITORY:-}}
 PRODUCTS=(SilentRoute SilentRouteHelper sroute)
 [ "$DEMO" = 1 ] && PRODUCTS=(SilentRoute)
+# The menu bar agent: an app of its own inside this one (Contents/Helpers).
+AGENT_PRODUCT=SilentRouteMenu
+AGENT_NAME="$APP_NAME Menu"
+AGENT_ID="$BUNDLE_ID.menu"
 
 [ -x Resources/sing-box/sing-box-darwin-arm64 ] && [ -x Resources/sing-box/sing-box-darwin-amd64 ] \
   && [ -f Resources/sing-box/LICENSE ] || scripts/fetch-sing-box.sh
 
 for arch in arm64 x86_64; do
   echo "==> building $arch ($CONFIG)"
-  for p in "${PRODUCTS[@]}"; do
+  for p in "${PRODUCTS[@]}" "$AGENT_PRODUCT"; do
     swift build -c "$CONFIG" --scratch-path "$SCRATCH" --triple "$arch-apple-macosx$MIN_OS" --product "$p" ${SWIFT_FLAGS[@]+"${SWIFT_FLAGS[@]}"} 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' || true
     [ -x "$SCRATCH/$arch-apple-macosx/$CONFIG/$p" ] || { echo "build of $p ($arch) failed" >&2; exit 1; }
   done
@@ -80,6 +85,11 @@ for p in "${PRODUCTS[@]}"; do
   lipo -create "$SCRATCH/arm64-apple-macosx/$CONFIG/$p" "$SCRATCH/x86_64-apple-macosx/$CONFIG/$p" \
     -output "$APP/Contents/MacOS/$p"
 done
+
+AGENT="$APP/Contents/Helpers/$AGENT_NAME.app"
+mkdir -p "$AGENT/Contents/MacOS" "$AGENT/Contents/Resources"
+lipo -create "$SCRATCH/arm64-apple-macosx/$CONFIG/$AGENT_PRODUCT" "$SCRATCH/x86_64-apple-macosx/$CONFIG/$AGENT_PRODUCT" \
+  -output "$AGENT/Contents/MacOS/$AGENT_PRODUCT"
 
 cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
 # A test build's icon carries a red mark (make-icon.swift --test-build).
@@ -146,6 +156,31 @@ $DOCUMENT_TYPES
 </plist>
 EOF
 
+# The agent: LSUIElement — no Dock icon, no menu bar of its own; macOS lets
+# such an app's menus into other apps' full-screen spaces.
+cp "$APP/Contents/Resources/AppIcon.icns" "$AGENT/Contents/Resources/"
+cat > "$AGENT/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>                 <string>$AGENT_NAME</string>
+  <key>CFBundleDisplayName</key>          <string>$AGENT_NAME</string>
+  <key>CFBundleIdentifier</key>           <string>$AGENT_ID</string>
+  <key>CFBundleExecutable</key>           <string>$AGENT_PRODUCT</string>
+  <key>CFBundleIconFile</key>             <string>AppIcon</string>
+  <key>CFBundlePackageType</key>          <string>APPL</string>
+  <key>CFBundleShortVersionString</key>   <string>$SHORT_VERSION</string>
+  <key>CFBundleVersion</key>              <string>$VERSION</string>
+  <key>SRVersion</key>                    <string>$FULL_VERSION</string>
+  <key>LSMinimumSystemVersion</key>       <string>$MIN_OS</string>
+  <key>LSUIElement</key>                  <true/>
+  <key>NSHighResolutionCapable</key>      <true/>
+  <key>NSPrincipalClass</key>             <string>NSApplication</string>
+</dict>
+</plist>
+EOF
+
 # Sign inside out with the local identity; each executable gets its own
 # identifier, which the helper's XPC requirement checks.
 # shellcheck source=signing.sh
@@ -156,6 +191,7 @@ if [ "$DEMO" = 0 ]; then
   codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.helper" --timestamp=none "$APP/Contents/MacOS/SilentRouteHelper"
   codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.cli" --timestamp=none "$APP/Contents/MacOS/sroute"
 fi
+codesign --force --sign "$IDENTITY" --identifier "$AGENT_ID" --timestamp=none "$AGENT"
 # sing-box keeps its upstream ad-hoc signature: its sha256 is pinned and
 # re-signing would change it.
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
@@ -164,4 +200,5 @@ trap - EXIT
 
 codesign --verify --strict "$APP" && echo "==> signature ok"
 for p in "${PRODUCTS[@]}"; do printf '%-18s %s\n' "$p" "$(lipo -archs "$APP/Contents/MacOS/$p")"; done
+printf '%-18s %s\n' "$AGENT_PRODUCT" "$(lipo -archs "$AGENT/Contents/MacOS/$AGENT_PRODUCT")"
 echo "==> $APP"

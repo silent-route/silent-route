@@ -98,14 +98,22 @@ public struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
             }
-            Section("Show in Dock") {
-                Picker("Show in Dock", selection: $dockIcon) {
-                    Text("Always").tag(Preferences.DockIcon.always)
-                    Text("While a window is open").tag(Preferences.DockIcon.whileWindowOpen)
+            Section("When Silent Route Quits") {
+                Picker("When Silent Route Quits", selection: $quit) {
+                    Text("Turn the VPN off").tag(Preferences.Quit.disconnect)
+                    Text("Keep the VPN running").tag(Preferences.Quit.keepRunning)
                 }
-                .labelsHidden()
                 .pickerStyle(.radioGroup)
-                Text("With a Dock icon, macOS doesn't show the menu bar menu over another app's full-screen window on a second display. Without one, it opens everywhere.")
+                .labelsHidden()
+                Text(quit == .disconnect
+                     ? "Quitting asks first, then turns the VPN off and leaves the network as it was. Closing the window does not quit."
+                     : "The VPN keeps running in the background without the app. Open Silent Route again to see it or turn it off.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Keyboard Shortcuts") {
+                ForEach(ShortcutAction.allCases) { ShortcutRecorder($0) }
+                Text("For the profile shown in the window. Click a shortcut, then type a new one: Esc keeps it as it is, Delete removes it.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -122,22 +130,14 @@ public struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Section("Keyboard Shortcuts") {
-                ForEach(ShortcutAction.allCases) { ShortcutRecorder($0) }
-                Text("For the profile shown in the window. Click a shortcut, then type a new one: Esc keeps it as it is, Delete removes it.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Section("When Silent Route Quits") {
-                Picker("When Silent Route Quits", selection: $quit) {
-                    Text("Turn the VPN off").tag(Preferences.Quit.disconnect)
-                    Text("Keep the VPN running").tag(Preferences.Quit.keepRunning)
+            Section("Show in Dock") {
+                Picker("Show in Dock", selection: $dockIcon) {
+                    Text("Always").tag(Preferences.DockIcon.always)
+                    Text("While a window is open").tag(Preferences.DockIcon.whileWindowOpen)
                 }
-                .pickerStyle(.radioGroup)
                 .labelsHidden()
-                Text(quit == .disconnect
-                     ? "Quitting asks first, then turns the VPN off and leaves the network as it was. Closing the window does not quit."
-                     : "The VPN keeps running in the background without the app. Open Silent Route again to see it or turn it off.")
+                .pickerStyle(.radioGroup)
+                Text("Without a Dock icon, Silent Route stays in the menu bar while its windows are closed.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

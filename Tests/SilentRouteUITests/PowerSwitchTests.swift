@@ -79,11 +79,13 @@ fileprivate struct SlowBackend: HelperBackend {
         let m = model(helper)
         let on = Task { await m.setOn(true) }
         try await until { m.switchTarget == true }
-        let off = Task { await m.setOn(false) }
-        try await until { m.switchTarget == false }
+        // The second click (as from the menu bar agent, which sets the
+        // target at once): off from that moment, whatever the first does.
+        m.setOnFromMenu(false)
+        #expect(m.switchTarget == false)
         #expect(!m.switchShowsOn)
-        await off.value
         await on.value
+        try await until { m.switchTarget == nil }
         #expect(await helper.log == ["start", "stop"])
         #expect(m.status.phase == .off)
         #expect(m.switchTarget == nil && !m.switchShowsOn)

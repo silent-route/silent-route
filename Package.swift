@@ -11,6 +11,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "SilentRoute", targets: ["SilentRouteApp"]),
+        .executable(name: "SilentRouteMenu", targets: ["SilentRouteMenu"]),
         .executable(name: "SilentRouteHelper", targets: ["SilentRouteHelper"]),
         .executable(name: "sroute", targets: ["sroute"]),
     ],
@@ -67,6 +68,13 @@ let package = Package(
         .executableTarget(
             name: "SilentRouteApp",
             dependencies: ["SilentRouteUI"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        // The menu bar item's agent app (Contents/Helpers): no Dock icon, so
+        // macOS shows its menu over full-screen apps too. See MenuLink.swift.
+        .executableTarget(
+            name: "SilentRouteMenu",
+            dependencies: ["SilentRouteUI", "VPNIPC"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // Development tool: renders the UI offscreen to PNGs (light and dark,

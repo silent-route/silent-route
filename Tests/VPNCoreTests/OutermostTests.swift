@@ -32,6 +32,9 @@ import Testing
         let all = SingBoxConfig.union([UUID(): Self.nets(raw) + SingBoxConfig.localExclusions])
         let start = Date()
         #expect(SingBoxConfig.outermost(all).count >= 40_000)
-        #expect(Date().timeIntervalSince(start) < 0.5)
+        // Well under a second here; the pairwise way took minutes for as
+        // many. The bound only has to tell the two apart, on a busy CI
+        // machine and in a debug build too.
+        #expect(Date().timeIntervalSince(start) < 5)
     }
 }

@@ -51,7 +51,7 @@ public struct XPCBackend: HelperBackend {
 }
 
 /// Live speed, bytes per second.
-public struct Speed: Equatable, Sendable {
+public struct Speed: Codable, Equatable, Sendable {
     public var down: Int64
     public var up: Int64
     public init(down: Int64, up: Int64) { self.down = down; self.up = up }
@@ -110,7 +110,8 @@ public final class AppModel {
     /// Where the uptime counts from, as chosen in Settings: this connection,
     /// or the whole session since the VPN was turned on.
     public var uptimeSince: Date? {
-        Preferences.sessionCounter == .session ? (status.sessionSince ?? status.connectedSince) : status.connectedSince
+        if forward != nil { return mirroredUptime }
+        return Preferences.sessionCounter == .session ? (status.sessionSince ?? status.connectedSince) : status.connectedSince
     }
     /// The installed helper's build, from its last answer.
     public private(set) var helperVersion: String?
@@ -144,7 +145,7 @@ public final class AppModel {
     }
     static var noticeSeconds: Double = 6
 
-    public struct Notice: Equatable, Identifiable {
+    public struct Notice: Codable, Equatable, Identifiable, Sendable {
         public var id = UUID()
         public var text: String
         public var isError: Bool
@@ -308,7 +309,21 @@ public final class AppModel {
     /// Off and Emergency Restore work with any installed helper.
     public var canTurnOff: Bool { helper == .ready || helperOutdated }
 
+    /// A click from the menu bar agent: the switch moves before the next
+    /// state goes back to it (so it never shows the old position again),
+    /// the rest as `setOn`.
+    public func setOnFromMenu(_ on: Bool) {
+        switchTarget = on
+        Task { await setOn(on) }
+    }
+
     public func setOn(_ on: Bool) async {
+        if let forward {
+            // The app does it; the switch moves now, as there.
+            switchTarget = on
+            forward(.setOn(on))
+            return
+        }
         switchTarget = on
         // A later click owns the switch from then on.
         defer { if switchTarget == on { switchTarget = nil } }
@@ -425,6 +440,7 @@ public final class AppModel {
 
     public func activate(_ id: Profile.ID) async {
         guard id != library.activeID else { return }
+        if let forward { return forward(.activate(id)) }
         // The VPN runs a profile as saved: its unsaved changes first.
         guard await resolveUnsaved([id], .activate) else { return }
         notice = nil
@@ -504,6 +520,57 @@ public final class AppModel {
         var copy = library.prepareImport(p)
         copy.name = library.freeName(p.name + " Copy")
         return await save(copy) == nil ? copy.id : nil
+    }
+
+    // MARK: - The menu bar agent
+
+    /// Set in the menu bar agent (see MenuLink.swift): its model shows the
+    /// app's state (`mirror(_:)`) and hands each action to the app, which
+    /// does it as it does its own — the agent never talks to the helper.
+    public var forward: (@MainActor (MenuAction) -> Void)?
+    /// What the app's updater offers, in the agent, which has none.
+    public private(set) var mirroredUpdate = MenuMirror.Update()
+    private var mirroredUptime: Date?
+
+    /// The state the agent's menu shows.
+    public var menuMirror: MenuMirror {
+        let h: MenuMirror.Helper = switch helper {
+        case .unknown: .unknown
+        case .notInstalled: .notInstalled
+        case .broken(let why): .broken(why)
+        case .ready: .ready
+        }
+        return MenuMirror(helper: h, helperVersion: helperVersion, status: status, activeProfile: activeProfile,
+                          otherUsersVPN: otherUsersVPN, library: library, speed: speed, sessionBytes: sessionBytes,
+                          uptimeSince: uptimeSince, switchTarget: switchTarget, busy: busy, notice: notice,
+                          update: menuUpdate, unsaved: unsavedProfiles.map(\.id))
+    }
+
+    /// Takes the app's state, in the agent. Only what changed is set, so
+    /// views that show the rest are left alone.
+    public func mirror(_ m: MenuMirror) {
+        func set<T: Equatable>(_ path: ReferenceWritableKeyPath<AppModel, T>, _ value: T) {
+            if self[keyPath: path] != value { self[keyPath: path] = value }
+        }
+        let h: HelperState = switch m.helper {
+        case .unknown: .unknown
+        case .notInstalled: .notInstalled
+        case .broken(let why): .broken(why)
+        case .ready: .ready
+        }
+        set(\.helper, h)
+        set(\.helperVersion, m.helperVersion)
+        set(\.status, m.status)
+        set(\.activeProfile, m.activeProfile)
+        set(\.otherUsersVPN, m.otherUsersVPN)
+        if let library = m.library { set(\.library, library) }
+        set(\.speed, m.speed)
+        set(\.sessionBytes, m.sessionBytes)
+        set(\.mirroredUptime, m.uptimeSince)
+        set(\.switchTarget, m.switchTarget)
+        set(\.inFlight, m.busy ? 1 : 0)
+        set(\.notice, m.notice)
+        set(\.mirroredUpdate, m.update)
     }
 
     // MARK: - Traffic
@@ -622,6 +689,7 @@ public final class AppModel {
 
     /// Install and update are the same operation; profiles are kept.
     public func installHelper() async {
+        if let forward { return forward(.installHelper) }
         let updating = helper == .ready
         inFlight += 1
         defer { inFlight -= 1 }

@@ -23,6 +23,18 @@ extension AppModel {
         }
     }
 
+    /// The menu's update line: what the updater offers, or the step of the
+    /// update under way. In the agent, what the app's updater does.
+    public var menuUpdate: MenuMirror.Update {
+        if forward != nil { return mirroredUpdate }
+        let updater = Updater.shared
+        if Preferences.checkForUpdates, let r = updater.available, helper != .notInstalled {
+            return .init(available: r.version)
+        }
+        if case .installing(let step) = updater.state { return .init(installing: step) }
+        return .init()
+    }
+
     /// The SF Symbol for the status item.
     public var statusSymbol: String { look.symbol }
 

@@ -18,9 +18,13 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
     static let width: CGFloat = 300
 
     public let menu = NSMenu()
+    /// The menu bar item's button, for the log: where the menu opens
+    /// against where the item is.
+    weak var button: NSStatusBarButton?
     private let model: AppModel
-    private let openMain: () -> Void
-    private let emergencyRestore: () -> Void
+    /// What the menu's clicks ask of the app: done here, or in the agent
+    /// sent to the app (`MenuAction`).
+    private let perform: @MainActor (MenuAction) -> Void
     private let header = NSMenuItem()
     private let headerView: SizeReportingView<MenuBarHeader>
     /// Bumped on every rebuild: a change seen by an older one is stale.
@@ -28,10 +32,9 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
     /// The items' signatures as last put in the menu.
     private var shown: [String] = []
 
-    public init(model: AppModel, openMain: @escaping () -> Void, emergencyRestore: @escaping () -> Void) {
+    public init(model: AppModel, perform: @escaping @MainActor (MenuAction) -> Void) {
         self.model = model
-        self.openMain = openMain
-        self.emergencyRestore = emergencyRestore
+        self.perform = perform
         headerView = SizeReportingView(rootView: MenuBarHeader(model: model))
         super.init()
         headerView.sizingOptions = [.intrinsicContentSize]
@@ -54,6 +57,8 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
         Self.log.info("menu needs update")
+        // The theme as Settings have it now (the agent's are the app's).
+        Preferences.applyAppearance()
         rebuild()
     }
 
@@ -64,6 +69,9 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
         RunLoop.current.perform(inModes: [.eventTracking, .common]) { [weak self] in
             MainActor.assumeIsolated {
                 guard let w = self?.headerView.window else { return Self.log.info("menu window: none") }
+                if let item = self?.button?.window?.frame {
+                    Self.log.info("menu bar item \("\(item)", privacy: .public)")
+                }
                 Self.log.info("menu window \("\(w.frame)", privacy: .public) on screen \(w.screen.flatMap { NSScreen.screens.firstIndex(of: $0) } ?? -1, privacy: .public), visible \(w.isVisible, privacy: .public), on active space \(w.isOnActiveSpace, privacy: .public), level \(w.level.rawValue, privacy: .public), behavior \(w.collectionBehavior.rawValue, privacy: .public), app policy \(NSApp.activationPolicy().rawValue, privacy: .public)")
             }
         }
@@ -133,7 +141,7 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
             // The profiles in a submenu, the menu's own drop-down: the menu
             // stays short however many there are.
             if model.library.profiles.isEmpty {
-                section([item("Create Profile…", symbol: "plus") { [weak self] in self?.openMain() }])
+                section([item("Create Profile…", symbol: "plus") { [weak self] in self?.perform(.openMain) }])
             } else {
                 let active = model.library.activeID ?? model.library.profiles[0].id
                 let list = NSMenu()
@@ -170,10 +178,7 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
             section([
                 text("This Wi-Fi needs a login", symbol: "wifi.exclamationmark",
                      detail: "Everything stays blocked until you log in. Only the login window goes out directly."),
-                item("Open Login Page…") { [weak self] in
-                    guard let self else { return }
-                    CaptiveLoginWindow.shared.show(model: self.model)
-                },
+                item("Open Login Page…") { [weak self] in self?.perform(.captiveLogin) },
             ])
         }
 
@@ -181,25 +186,25 @@ public final class StatusMenu: NSObject, NSMenuDelegate {
             section([text(n.text, color: n.isError ? .systemRed : .secondaryLabelColor)])
         }
 
-        let updater = Updater.shared
-        if Preferences.checkForUpdates, let r = updater.available, model.helper != .notInstalled {
-            section([item("Update to \(r.version)…", symbol: "arrow.down.circle") { Task { await updater.install() } }])
-        } else if case .installing(let step) = updater.state {
+        let update = model.menuUpdate
+        if let version = update.available {
+            section([item("Update to \(version)…", symbol: "arrow.down.circle") { [weak self] in self?.perform(.installUpdate) }])
+        } else if let step = update.installing {
             section([view(title: step, ProgressView { Text(step).font(.callout) }.progressViewStyle(.linear))])
         }
 
         let quit = Preferences.quit
-        let quitItem = item(quit == .keepRunning || !model.isOn ? "Quit" : "Disconnect and Quit", symbol: "power", key: "q") {
-            NSApp.terminate(nil)
+        let quitItem = item(quit == .keepRunning || !model.isOn ? "Quit" : "Disconnect and Quit", symbol: "power", key: "q") { [weak self] in
+            self?.perform(.quit)
         }
         quitItem.toolTip = quit == .keepRunning ? "The VPN keeps running without the app"
             : "The VPN turns off and the network goes back to normal"
         let restore = item("Emergency Restore…", symbol: "cross.case", key: "\u{8}", enabled: model.canTurnOff) { [weak self] in
-            self?.emergencyRestore()
+            self?.perform(.emergencyRestore)
         }
         restore.keyEquivalentModifierMask = [.command, .shift]
         section([
-            item("Open Silent Route", symbol: "macwindow", key: "o") { [weak self] in self?.openMain() },
+            item("Open Silent Route", symbol: "macwindow", key: "o") { [weak self] in self?.perform(.openMain) },
             restore,
             quitItem,
         ])
