@@ -21,13 +21,26 @@ public protocol PacketFilter: Sendable {
     func isLoaded() async -> Bool
 }
 
-/// The sing-box process.
+/// What one start runs: sing-box's config and, when the profile has servers
+/// Xray carries (`XrayConfig`), Xray's.
+public struct EngineConfig: Equatable, Sendable {
+    public var singBox: Data
+    public var xray: Data?
+    public init(singBox: Data, xray: Data? = nil) {
+        self.singBox = singBox
+        self.xray = xray
+    }
+}
+
+/// The sing-box process, with Xray next to it when the config has one.
+/// The two are one engine: known by sing-box's pid, started and stopped
+/// together, and when either ends the other does too.
 public protocol Engine: Sendable {
-    /// `sing-box check` on a config.
-    func check(config: Data) async throws
-    /// Start sing-box with this config. `onExit` is called once, from any
-    /// thread, when that process ends.
-    func launch(config: Data, onExit: @escaping @Sendable (_ pid: Int32) -> Void) async throws -> Int32
+    /// `sing-box check` on a config (and Xray's own test on its part).
+    func check(config: EngineConfig) async throws
+    /// Start sing-box (Xray first) with this config. `onExit` is called
+    /// once, from any thread, when sing-box ends.
+    func launch(config: EngineConfig, onExit: @escaping @Sendable (_ pid: Int32) -> Void) async throws -> Int32
     /// SIGTERM, then SIGKILL after a grace period; returns when it is gone.
     func terminate(pid: Int32) async
     func isRunning(pid: Int32) async -> Bool

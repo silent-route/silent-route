@@ -1,0 +1,94 @@
+{
+  "inbounds" : [
+    {
+      "listen" : "127.0.0.1",
+      "port" : 19101,
+      "protocol" : "socks",
+      "settings" : {
+        "accounts" : [
+          {
+            "pass" : "XRAY-IN",
+            "user" : "silentroute"
+          }
+        ],
+        "auth" : "password",
+        "ip" : "127.0.0.1",
+        "udp" : true
+      },
+      "tag" : "in-t-00000000-0000-0000-0000-0000000000b2"
+    }
+  ],
+  "log" : {
+    "access" : "none",
+    "dnsLog" : false,
+    "loglevel" : "warning"
+  },
+  "outbounds" : [
+    {
+      "protocol" : "blackhole",
+      "tag" : "block"
+    },
+    {
+      "protocol" : "vless",
+      "settings" : {
+        "vnext" : [
+          {
+            "address" : "203.0.113.10",
+            "port" : 443,
+            "users" : [
+              {
+                "encryption" : "none",
+                "flow" : "xtls-rprx-vision",
+                "id" : "11111111-2222-3333-4444-555555555555"
+              }
+            ]
+          }
+        ]
+      },
+      "streamSettings" : {
+        "network" : "raw",
+        "realitySettings" : {
+          "fingerprint" : "chrome",
+          "publicKey" : "ZcUXAS9Ch2aP6IAJBcrLFmdPtjQxAm1sWaA2hvpWtXc",
+          "serverName" : "www.example.com",
+          "shortId" : "ab12"
+        },
+        "security" : "reality",
+        "sockopt" : {
+          "dialerProxy" : "sing-box"
+        }
+      },
+      "tag" : "t-00000000-0000-0000-0000-0000000000b2"
+    },
+    {
+      "protocol" : "socks",
+      "settings" : {
+        "servers" : [
+          {
+            "address" : "127.0.0.1",
+            "port" : 19100,
+            "users" : [
+              {
+                "pass" : "XRAY-DIAL",
+                "user" : "xray"
+              }
+            ]
+          }
+        ]
+      },
+      "tag" : "sing-box"
+    }
+  ],
+  "routing" : {
+    "domainStrategy" : "AsIs",
+    "rules" : [
+      {
+        "inboundTag" : [
+          "in-t-00000000-0000-0000-0000-0000000000b2"
+        ],
+        "outboundTag" : "t-00000000-0000-0000-0000-0000000000b2",
+        "type" : "field"
+      }
+    ]
+  }
+}

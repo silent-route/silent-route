@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import SilentRouteUI
+import VPNCore
 
 @Suite struct UpdaterTests {
     @Test(arguments: [
@@ -18,8 +19,9 @@ import Testing
         #expect(!Updater.isNewer(pair.1, than: pair.0))
     }
 
-    static func release(_ tag: String, pre: Bool = true, draft: Bool = false, dmg: Bool = true) -> String {
-        let name = "Silent-Route-\(tag.dropFirst()).dmg"
+    static func release(_ tag: String, pre: Bool = true, draft: Bool = false, dmg: Bool = true,
+                        app: String = "Silent-Route") -> String {
+        let name = "\(app)-\(tag.dropFirst()).dmg"
         let assets = dmg ? """
             [{"name": "\(name)", "browser_download_url": "https://example.org/\(name)"},
              {"name": "\(name).sha256", "browser_download_url": "https://example.org/\(name).sha256"}]
@@ -44,6 +46,26 @@ import Testing
         #expect(try Updater.pick(from: Data(list.utf8), includePrereleases: false)?.version == "1.0.0")
         #expect(try Updater.pick(from: Data(list.utf8), includePrereleases: true)?.version == "1.2.1-beta")
         #expect(try Updater.pick(from: Data("[]".utf8), includePrereleases: true) == nil)
+    }
+
+    /// The release and the TestBuild update apart: each takes only its own
+    /// app's images (`Identity.isOwnImage`), whichever version is newer.
+    @Test func eachAppTakesOnlyItsOwnImages() throws {
+        let list = "[" + [Self.release("v1.9.3-beta"),
+                          Self.release("v1.9.4-alpha.xray", app: "Silent-Route-TestBuild"),
+                          Self.release("v2.0.0-alpha.xray", app: "Silent-Route-TestBuild")].joined(separator: ",") + "]"
+        let r = try Updater.pick(from: Data(list.utf8), includePrereleases: true)
+        #expect(r?.version == "1.9.3-beta", "the release never offers a TestBuild")
+        #expect(r?.image.lastPathComponent == "Silent-Route-1.9.3-beta.dmg")
+        let onlyTest = "[" + Self.release("v2.0.0-alpha.xray", app: "Silent-Route-TestBuild") + "]"
+        #expect(try Updater.pick(from: Data(onlyTest.utf8), includePrereleases: true) == nil)
+    }
+
+    @Test(arguments: [("Silent-Route-1.9.3-beta.dmg", true), ("Silent-Route-10.0.0.dmg", true),
+                      ("Silent-Route-TestBuild-1.9.3-alpha.xray.dmg", false), ("Silent-Route-.dmg", false),
+                      ("Silent-Route-1.9.3-beta.dmg.sha256", false), ("Other-1.0.dmg", false)])
+    func ownImage(_ c: (String, Bool)) {
+        #expect(Identity.isOwnImage(c.0) == c.1)
     }
 
     /// An older helper's state, read from its own command line, so the VPN

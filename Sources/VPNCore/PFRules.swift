@@ -19,7 +19,7 @@ import Foundation
 /// already evaluates, so the system ruleset is never replaced.
 public enum PFRules {
     /// Anchor path. Under com.apple/* so the stock main ruleset evaluates it.
-    public static let anchor = "com.apple/silentroute"
+    public static let anchor = Identity.pfAnchor
 
     public struct Environment: Sendable, Equatable {
         /// sing-box's TUN interface while it is up; nil when blocking with no
@@ -119,7 +119,7 @@ public enum PFRules {
     }
 
     /// The anchor of the local DNS guard, apart from the kill switch's.
-    public static let dnsGuardAnchor = "com.apple/silentroute-dns"
+    public static let dnsGuardAnchor = Identity.dnsGuardAnchor
 
     /// While sing-box answers DNS on this Mac's port 53 (see SystemDNS): it
     /// answers this Mac only. Queries from the Mac to its own addresses

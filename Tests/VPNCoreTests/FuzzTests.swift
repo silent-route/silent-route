@@ -125,7 +125,7 @@ import Testing
             _ = Validation.check(p)
             _ = p.protectionMode
             _ = try? SingBoxConfig.generate(p, env: Fixtures.env).encoded()
-            for t in p.tunnels { _ = SingBoxConfig.probe(t, socksPort: 1080, auth: ("u", "p"), direct: true).encoded() }
+            for t in p.tunnels { _ = try? SingBoxConfig.probe(t, socksPort: 1080, auth: ("u", "p"), direct: true).encoded() }
         }
         #expect(decoded > 5, "some mutations should still decode")
     }

@@ -31,14 +31,19 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 [ "$(id -u)" = 0 ] || { echo "must run as root: sudo $0 $*" >&2; exit 1; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT="/Library/Application Support/Silent Route"
-LOGS="/Library/Logs/Silent Route"
-LABEL="org.silentroute.app.helper"
+# Who this is (VPNCore/Identity.swift): build-app.sh writes a TestBuild's
+# names here, so it installs and removes only its own things.
+NAME="Silent Route"
 BUNDLE_ID="org.silentroute.app"
-PLIST="/Library/LaunchDaemons/$LABEL.plist"
 GROUP="_silentroute"
-ANCHOR="com.apple/silentroute"
-DNS_ANCHOR="com.apple/silentroute-dns"
+ANCHOR_NAME="silentroute"
+CLI_LINK="sroute"
+ROOT="/Library/Application Support/$NAME"
+LOGS="/Library/Logs/$NAME"
+LABEL="$BUNDLE_ID.helper"
+PLIST="/Library/LaunchDaemons/$LABEL.plist"
+ANCHOR="com.apple/$ANCHOR_NAME"
+DNS_ANCHOR="com.apple/$ANCHOR_NAME-dns"
 
 note() { echo "• $*"; }
 
@@ -91,7 +96,7 @@ ensure_group() {
   done
   dscl . -create "/Groups/$GROUP"
   dscl . -create "/Groups/$GROUP" PrimaryGroupID "$gid"
-  dscl . -create "/Groups/$GROUP" RealName "Silent Route sing-box"
+  dscl . -create "/Groups/$GROUP" RealName "$NAME sing-box"
   dscl . -create "/Groups/$GROUP" Password '*'
   note "created group $GROUP ($gid)"
 }
@@ -154,7 +159,9 @@ do_install() {
     *) echo "unsupported CPU $(uname -m)" >&2; exit 1 ;;
   esac
   sb="$contents/Resources/sing-box/sing-box-darwin-$arch"
-  [ -x "$sb" ] || { echo "missing $sb — run this from inside Silent Route.app" >&2; exit 1; }
+  [ -x "$sb" ] || { echo "missing $sb — run this from inside $NAME.app" >&2; exit 1; }
+  xray="$contents/Resources/xray/xray-darwin-$arch"
+  [ -x "$xray" ] || { echo "missing $xray — run this from inside $NAME.app" >&2; exit 1; }
   [ -x "$contents/MacOS/SilentRouteHelper" ] && [ -x "$contents/MacOS/sroute" ] || { echo "missing helper binaries" >&2; exit 1; }
   version=$(defaults read "$contents/Info.plist" CFBundleVersion 2>/dev/null || echo unknown)
 
@@ -176,6 +183,7 @@ do_install() {
   install -o root -g wheel -m 0755 "$contents/MacOS/SilentRouteHelper" "$stage/SilentRouteHelper"
   install -o root -g wheel -m 0755 "$contents/MacOS/sroute" "$stage/sroute"
   install -o root -g wheel -m 0755 "$sb" "$stage/sing-box"
+  install -o root -g wheel -m 0755 "$xray" "$stage/xray"
   echo "$version" > "$stage/VERSION"
   chmod 0644 "$stage/VERSION"
 
@@ -206,14 +214,14 @@ do_install() {
   # profiles use, and keeps them up to date.
   # The uninstaller lives with the data it removes, so it works without the app.
   install -o root -g wheel -m 0755 "$contents/Resources/install-helper.sh" "$ROOT/uninstall.sh"
-  cat > "$ROOT/Uninstall Silent Route.command" <<'EOF'
+  cat > "$ROOT/Uninstall $NAME.command" <<EOF
 #!/bin/bash
-# Double-click to remove Silent Route completely. Asks for your password.
-sudo "/Library/Application Support/Silent Route/uninstall.sh" uninstall --user "$USER"
+# Double-click to remove $NAME completely. Asks for your password.
+sudo "$ROOT/uninstall.sh" uninstall --user "\$USER"
 echo; read -r -p "Press Return to close this window. " _
 EOF
-  chown root:wheel "$ROOT/Uninstall Silent Route.command"
-  chmod 0755 "$ROOT/Uninstall Silent Route.command"
+  chown root:wheel "$ROOT/Uninstall $NAME.command"
+  chmod 0755 "$ROOT/Uninstall $NAME.command"
 
   write_plist
   launchctl bootstrap system "$PLIST"
@@ -236,17 +244,17 @@ EOF
     # blocked — the app offers to restore the network (restore-network), and
     # a restart of the Mac clears it too.
     stop_helper
-    echo "no helper is running; restore the network in Silent Route, with: sudo \"$ROOT/uninstall.sh\" restore-network, or by restarting the Mac" >&2
+    echo "no helper is running; restore the network in $NAME, with: sudo \"$ROOT/uninstall.sh\" restore-network, or by restarting the Mac" >&2
     exit 1
   fi
 
   # /usr/local/bin may be someone's (Homebrew): created only if missing, and
   # the link replaced without following whatever is there now (-n).
   [ -d /usr/local/bin ] || install -d -m 0755 /usr/local/bin
-  if [ ! -e /usr/local/bin/sroute ] || [ -L /usr/local/bin/sroute ]; then
-    ln -sfn "$ROOT/bin/sroute" /usr/local/bin/sroute
+  if [ ! -e "/usr/local/bin/$CLI_LINK" ] || [ -L "/usr/local/bin/$CLI_LINK" ]; then
+    ln -sfn "$ROOT/bin/sroute" "/usr/local/bin/$CLI_LINK"
   fi
-  note "Silent Route helper $version installed"
+  note "$NAME helper $version installed"
 }
 
 # ── uninstall ───────────────────────────────────────────────────────────────
@@ -262,10 +270,10 @@ remove_user_logs() {
     case "$uid" in ''|*[!0-9]*) continue ;; esac
     [ "$uid" = 0 ] || [ "$uid" -ge 500 ] || continue
     home=$(dscl . -read "/Users/$user" NFSHomeDirectory 2>/dev/null | awk 'NR==1 {print $2}') || continue
-    [ -n "$home" ] && [ -d "$home/Library/Logs/Silent Route" ] || continue
+    [ -n "$home" ] && [ -d "$home/Library/Logs/$NAME" ] || continue
     # A running session's file is append-only (uappnd); its owner may lift that.
-    sudo -u "#$uid" /usr/bin/chflags -R nouappnd -- "$home/Library/Logs/Silent Route" 2>/dev/null || true
-    sudo -u "#$uid" /bin/rm -rf -- "$home/Library/Logs/Silent Route" 2>/dev/null \
+    sudo -u "#$uid" /usr/bin/chflags -R nouappnd -- "$home/Library/Logs/$NAME" 2>/dev/null || true
+    sudo -u "#$uid" /bin/rm -rf -- "$home/Library/Logs/$NAME" 2>/dev/null \
       && note "session logs of $user removed"
   done || true
 }
@@ -284,9 +292,9 @@ do_uninstall() {
   done
 
   if [ "$yes" = 0 ]; then
-    echo "This removes Silent Route completely: the helper, all profiles (tunnels,"
+    echo "This removes $NAME completely: the helper, all profiles (tunnels,"
     echo "proxies, rules), logs and settings. The network goes back to normal."
-    [ "$keep" = 1 ] && echo "(each user's profiles are copied to their home: ~/Silent Route profiles.json)"
+    [ "$keep" = 1 ] && echo "(each user's profiles are copied to their home: ~/$NAME profiles.json)"
     read -r -p "Type 'yes' to continue: " answer
     [ "$answer" = yes ] || { echo "cancelled"; exit 1; }
     if [ "$keeplogs" = 0 ]; then
@@ -303,12 +311,13 @@ do_uninstall() {
   #    own processes — never anything else's.
   release_block
   pkill -f "^$ROOT/bin/sing-box run" 2>/dev/null || true
+  pkill -f "^$ROOT/bin/xray run" 2>/dev/null || true
   pkill -f "^$ROOT/bin/SilentRouteHelper" 2>/dev/null || true
   note "helper stopped, kill switch removed"
 
   # 3. Files.
   rm -f "$PLIST"
-  [ "$(readlink /usr/local/bin/sroute 2>/dev/null)" = "$ROOT/bin/sroute" ] && rm -f /usr/local/bin/sroute
+  [ "$(readlink "/usr/local/bin/$CLI_LINK" 2>/dev/null)" = "$ROOT/bin/sroute" ] && rm -f "/usr/local/bin/$CLI_LINK"
   # Each user's profiles to their own home, readable only by them (they
   # hold server passwords). Written as that user, not as root: whatever is
   # at that path, the write cannot reach anything the user could not.
@@ -320,15 +329,15 @@ do_uninstall() {
       h=$(dscl . -search /Users UniqueID "$u" 2>/dev/null | awk 'NR==1 {print $1}' || true)
       [ -n "$h" ] && h=$(dscl . -read "/Users/$h" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)
       [ -n "$h" ] && [ -d "$h" ] && [ ! -L "$h" ] || continue
-      dest="$h/Silent Route profiles.json"
-      [ -e "$dest" ] || [ -L "$dest" ] && dest="$h/Silent Route profiles $(date +%Y%m%d-%H%M%S).json"
+      dest="$h/$NAME profiles.json"
+      [ -e "$dest" ] || [ -L "$dest" ] && dest="$h/$NAME profiles $(date +%Y%m%d-%H%M%S).json"
       [ -e "$dest" ] || [ -L "$dest" ] && continue
       sudo -u "#$u" /bin/sh -c 'umask 077; set -C; cat > "$1"' _ "$dest" < "$d/profiles.json" \
         && note "profiles of user $u saved to $dest"
     done
   fi
   rm -rf "$ROOT" "$LOGS"
-  if [ "$keeplogs" = 0 ]; then remove_user_logs; else note "session logs kept in each user's ~/Library/Logs/Silent Route"; fi
+  if [ "$keeplogs" = 0 ]; then remove_user_logs; else note "session logs kept in each user's ~/Library/Logs/$NAME"; fi
   dscl . -delete "/Groups/$GROUP" 2>/dev/null || true
   note "helper, profiles, logs and the $GROUP group removed"
 
@@ -345,9 +354,9 @@ do_uninstall() {
 
   # 5. Check.
   if [ -z "$(pfctl -a "$ANCHOR" -s rules 2>/dev/null)" ] && ! launchctl print "system/$LABEL" >/dev/null 2>&1; then
-    note "Silent Route removed; the network is back to macOS defaults"
+    note "$NAME removed; the network is back to macOS defaults"
   else
-    echo "something is left — reboot to clear it (nothing of Silent Route starts after a reboot)" >&2
+    echo "something is left — reboot to clear it (nothing of $NAME starts after a reboot)" >&2
     exit 1
   fi
 }
@@ -355,6 +364,7 @@ do_uninstall() {
 do_restore_network() {
   stop_helper
   pkill -f "^$ROOT/bin/sing-box run" 2>/dev/null || true
+  pkill -f "^$ROOT/bin/xray run" 2>/dev/null || true
   release_block
   # A helper that answers again starts from a clean network.
   launchctl print "system/$LABEL" >/dev/null 2>&1 || { [ -f "$PLIST" ] && launchctl bootstrap system "$PLIST" 2>/dev/null || true; }

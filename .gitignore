@@ -6,6 +6,7 @@ build/
 
 # sing-box binaries are downloaded and verified by scripts/fetch-sing-box.sh
 Resources/sing-box/
+Resources/xray/
 
 # Local signing identity (private key) — never commit
 .signing/
@@ -20,3 +21,4 @@ experiments/**/results.txt
 
 .DS_Store
 .build-demo/
+.build-testbuild/

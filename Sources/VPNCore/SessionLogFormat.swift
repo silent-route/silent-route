@@ -9,7 +9,7 @@ import Foundation
 /// by Spotlight). One file per session: `2026-10-14_12-03-09.log`.
 public enum SessionLogFormat {
     /// Relative to the home folder.
-    public static let base = ["Library", "Logs", "Silent Route"]
+    public static let base = Identity.userLogs
     public static let unindexed = "Sessions.noindex"
     public static let indexed = "Sessions"
     /// Written last in a file when its session ends.

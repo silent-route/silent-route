@@ -364,14 +364,16 @@ public enum LinkParser {
             t.fingerprint = p.take("fp")?.lowercased()
             if security == "reality" {
                 guard let pbk = p.take("pbk") else { throw .missing("Reality public key (pbk)") }
-                t.reality = .init(publicKey: pbk, shortID: p.take("sid") ?? "")
-                p.ignore("spx", because: "sing-box has no Reality spider")
+                // The spider path and the post-quantum key are Xray's,
+                // which carries Reality (`XrayConfig.carries`).
+                t.reality = .init(publicKey: pbk, shortID: p.take("sid") ?? "",
+                                  spiderX: p.take("spx").flatMap { $0.isEmpty ? nil : $0 },
+                                  mldsa65Verify: p.take("pqv").flatMap { $0.isEmpty ? nil : $0 })
                 if t.fingerprint == nil { t.fingerprint = "chrome" }   // Reality requires uTLS
-                if let pqv = p.take("pqv") {
-                    // An ML-DSA-65 verify key makes sing-box 1.13
-                    // refuse the whole config. Better to say so here.
-                    throw .unsupported("post-quantum Reality verification (pqv, \(pqv.prefix(12))…)")
-                }
+                // A hint for clients that ask before offering the hybrid
+                // key exchange: Xray offers it whenever the browser it
+                // imitates does. Nothing is lost, so nothing is said.
+                _ = p.take("support-x25519mlkem768")
             } else {
                 for k in ["pbk", "sid", "spx", "pqv"] { p.ignore(k, because: "only used with security=reality") }
             }

@@ -223,6 +223,10 @@ public enum Validation {
                 if r.shortID.count > 16 || r.shortID.count % 2 != 0 || !r.shortID.allSatisfy(\.isHexDigit) {
                     add(.error, "the Reality short ID must be up to 16 hex digits, even length")
                 }
+                if r.mldsa65Verify != nil, !XrayConfig.carries(t) {
+                    // sing-box would refuse the whole config.
+                    add(.error, "post-quantum Reality verification needs Xray, which carries Reality over TCP or gRPC without multiplexing")
+                }
             }
             if v.flow != nil, v.transport != .tcp {
                 add(.error, "XTLS flow needs the plain TCP transport")

@@ -48,6 +48,9 @@ struct ServerDraft: Equatable {
     var insecure = false
     var realityKey = ""
     var realityShortID = ""
+    /// Xray's (`XrayConfig`): the spider path and the post-quantum key.
+    var realitySpider = ""
+    var realityPQV = ""
     var transport: TransportKind = .tcp
     var path = ""
     var transportHost = ""
@@ -110,6 +113,8 @@ struct ServerDraft: Equatable {
             insecure = tls.insecure
             realityKey = tls.reality?.publicKey ?? ""
             realityShortID = tls.reality?.shortID ?? ""
+            realitySpider = tls.reality?.spiderX ?? ""
+            realityPQV = tls.reality?.mldsa65Verify ?? ""
         }
         func takeTransport(_ tr: Transport) {
             switch tr {
@@ -207,7 +212,9 @@ struct ServerDraft: Equatable {
                 // Reality is VLESS's alone: a choice left from VLESS before
                 // another protocol was picked does not carry over.
                 reality: security == .reality && proto == .vless ? .init(publicKey: realityKey.trimmingCharacters(in: .whitespaces),
-                                                      shortID: realityShortID.trimmingCharacters(in: .whitespaces)) : nil)
+                                                      shortID: realityShortID.trimmingCharacters(in: .whitespaces),
+                                                      spiderX: clean(realitySpider),
+                                                      mldsa65Verify: clean(realityPQV)) : nil)
         }
         func uuidValue() throws(Problem) -> UUID {
             guard let u = UUID(uuidString: uuid.trimmingCharacters(in: .whitespaces)) else {

@@ -266,7 +266,7 @@ struct ServerList<AddItems: View, RowItems: View>: View {
     /// The helper's check, else a local sing-box, else an answer saying why not.
     private var checker: ServerChecks.Check {
         if let check { return check }
-        if let sb = SingBoxLocator.path { return { t in try await Probe.run(t, singBox: sb) } }
+        if let sb = SingBoxLocator.path { return { t in try await Probe.run(t, singBox: sb, xray: SingBoxLocator.xray) } }
         return { _ in throw CheckUnavailable() }
     }
 }
@@ -283,8 +283,19 @@ enum SingBoxLocator {
         uname(&u)
         let machine = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
         let arch = machine == "arm64" ? "arm64" : "amd64"
-        let candidates: [String?] = ["/Library/Application Support/Silent Route/bin/sing-box",
+        let candidates: [String?] = [Identity.root + "/bin/sing-box",
                                      Bundle.main.resourceURL?.appendingPathComponent("sing-box/sing-box-darwin-\(arch)").path]
+        return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Xray, found the same way, for a server it carries (`XrayConfig`).
+    static var xray: String? {
+        var u = utsname()
+        uname(&u)
+        let machine = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix(while: { $0 != 0 }), as: UTF8.self) }
+        let arch = machine == "arm64" ? "arm64" : "amd64"
+        let candidates: [String?] = [Identity.root + "/bin/xray",
+                                     Bundle.main.resourceURL?.appendingPathComponent("xray/xray-darwin-\(arch)").path]
         return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 }

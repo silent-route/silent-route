@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.9.3-alpha.xray
+
+Silent Route TestBuild: 1.9.3-beta with Xray next to sing-box. A separate app, installed next to Silent Route and updated apart from it.
+
+- **VLESS Reality through Xray.** sing-box 1.13's Reality fails the handshake with servers on recent Xray ("reality verification failed"), and post-quantum Reality (`pqv`) made sing-box refuse the whole config. VLESS Reality servers over TCP or gRPC (without multiplexing) now go through Xray 26.11.9, Reality's own implementation: those servers connect, `pqv` and the spider path (`spx`) are taken from links and kept when a server is edited (Spider path, Post-quantum key), and `support-x25519mlkem768` is understood. Every other server stays with sing-box, as before.
+- **sing-box stays the engine.** The TUN, DNS, routes, kill switch, failover and server checks are sing-box's. To it, an Xray server is a SOCKS proxy on 127.0.0.1 with a fresh password per start; Xray reaches its servers back through sing-box, which sends those connections direct before any route, resolves the server's name outside the tunnels and follows the Mac across networks. Xray itself never touches the network, and pf still lets out only sing-box.
+- **One engine of two processes.** Xray starts first, and sing-box once Xray listens; when either ends, the other is stopped and the helper reconnects both behind the kill switch. An Xray left by a helper that crashed is stopped at the next start. Server checks (Check, Check All) run Xray too. Xray's warnings go to the session log.
+- **Pinned and checked like sing-box.** Xray is downloaded against its published checksums, pinned by SHA-256 (`xray.pin`) and checked by the helper before every start, from its root-owned copy. Its licence (MPL-2.0) is in the app and its source is attached to the release. The disk image grows by about 28 MB.
+- **Silent Route TestBuild is an app of its own.** Its own name and icon (with the test mark), bundle id and settings, helper and LaunchDaemon, files (`/Library/Application Support/Silent Route TestBuild`), logs (`~/Library/Logs/Silent Route TestBuild`), pf anchors, sing-box group, `sroute-testbuild` command and TUN address. Installing, updating or uninstalling it never touches Silent Route, and the other way round. Both can be installed at once, but only one connected: each takes the other's tunnel for another VPN's and refuses to start while it is up.
+- **Its own updates.** It is offered only TestBuild releases (`Silent-Route-TestBuild-<version>.dmg`), and Silent Route only its own.
+
 ## 1.9.3-beta
 
 - **The menu bar menu opens over full-screen apps on any display, and the Dock icon stays.** In 1.9.2 this took giving up the Dock icon (Show in Dock › While a window is open): macOS keeps the windows of an app with a Dock icon, a menu bar menu among them, out of another app's full-screen space. The system's own menu bar items (Wi-Fi, Battery, Focus) don't have that problem because they belong to background agents with no Dock icon. Silent Route now does the same: the menu bar item lives in a small agent of its own, Silent Route Menu, inside the app (`Contents/Helpers`). It is still the system's menu, as since 1.8.0, so it looks and works as before.

@@ -42,10 +42,10 @@ public struct XPCBackend: HelperBackend {
         return try await client.send(request, timeout: timeout)
     }
     public var isInstalled: Bool {
-        FileManager.default.fileExists(atPath: "/Library/Application Support/Silent Route/bin/SilentRouteHelper")
+        FileManager.default.fileExists(atPath: Identity.root + "/bin/SilentRouteHelper")
     }
     public var installedVersion: String? {
-        (try? String(contentsOfFile: "/Library/Application Support/Silent Route/bin/VERSION", encoding: .utf8))?
+        (try? String(contentsOfFile: Identity.root + "/bin/VERSION", encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
@@ -366,7 +366,7 @@ public final class AppModel {
     /// another version, signed differently — is not. Used to turn the VPN
     /// off, restore the network and read the state in that case; never to
     /// change anything else.
-    nonisolated static let installedCLI = "/Library/Application Support/Silent Route/bin/sroute"
+    nonisolated static let installedCLI = Identity.root + "/bin/sroute"
 
     @discardableResult
     func legacy(_ args: [String]) async -> String {
@@ -821,7 +821,7 @@ enum TrafficStream {
 
 extension UTType {
     /// A Silent Route profile file (.srprofile): the profile as JSON.
-    public static let silentRouteProfile = UTType(exportedAs: "org.silentroute.app.profile", conformingTo: .json)
+    public static let silentRouteProfile = UTType(exportedAs: Identity.profileType, conformingTo: .json)
 }
 
 struct AppModelError: Error, CustomStringConvertible {

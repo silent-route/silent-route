@@ -15,16 +15,16 @@ public enum IPC {
     /// Bumped on any incompatible change; the app asks to reinstall the
     /// helper on a mismatch.
     public static let protocolVersion = 13
-    public static let machService = "org.silentroute.app.helper"
+    public static let machService = Identity.helperLabel
 
     /// Clients the helper accepts. Each must be signed by the same
     /// certificate as the helper itself.
-    public static let clientIdentifiers = ["org.silentroute.app", "org.silentroute.app.cli"]
+    public static let clientIdentifiers = [Identity.bundleID, Identity.cliIdentifier]
 
     /// Server checks the helper runs at once (each is a sing-box); the
     /// app keeps the rest in its own line, so it never waits in the helper's.
     public static let serverChecksAtOnce = 4
-    public static let helperIdentifier = "org.silentroute.app.helper"
+    public static let helperIdentifier = Identity.helperLabel
 
     public enum Request: Codable, Sendable {
         case status

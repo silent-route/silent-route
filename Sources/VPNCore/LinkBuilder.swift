@@ -115,6 +115,8 @@ public enum LinkBuilder {
         if let r = tls.reality {
             q["pbk"] = r.publicKey
             if !r.shortID.isEmpty { q["sid"] = r.shortID }
+            q["spx"] = r.spiderX
+            q["pqv"] = r.mldsa65Verify
         }
         if tls.insecure { q["allowInsecure"] = "1" }
     }

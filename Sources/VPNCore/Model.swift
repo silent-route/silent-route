@@ -428,9 +428,17 @@ public struct TLS: Codable, Hashable, Sendable {
     public struct Reality: Codable, Hashable, Sendable {
         public var publicKey: String
         public var shortID: String
-        public init(publicKey: String, shortID: String) {
+        /// The path the client asks for when the server sends it on to the
+        /// site it imitates (`spx`); Xray only.
+        public var spiderX: String?
+        /// The server's ML-DSA-65 key, against which the client checks the
+        /// server's post-quantum signature (`pqv`); Xray only.
+        public var mldsa65Verify: String?
+        public init(publicKey: String, shortID: String, spiderX: String? = nil, mldsa65Verify: String? = nil) {
             self.publicKey = publicKey
             self.shortID = shortID
+            self.spiderX = spiderX
+            self.mldsa65Verify = mldsa65Verify
         }
     }
 

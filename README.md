@@ -1,6 +1,6 @@
 # Silent Route
 
-A macOS client for [sing-box](https://github.com/SagerNet/sing-box) that decides — per site, address, list, app and port — which tunnel or proxy each piece of traffic takes, and backs it with a pf kill switch, so nothing leaves the Mac by a path you didn't choose.
+A macOS client for [sing-box](https://github.com/SagerNet/sing-box) — with [Xray](https://github.com/XTLS/Xray-core) next to it for VLESS Reality — that decides — per site, address, list, app and port — which tunnel or proxy each piece of traffic takes, and backs it with a pf kill switch, so nothing leaves the Mac by a path you didn't choose.
 
 I wrote it because I needed several exits at once — some traffic direct, some through one server, some through another — and no client did that together with a kill switch I could trust.
 
@@ -68,7 +68,16 @@ sing-box can do more than Silent Route offers. Not supported yet:
 - **Transports:** QUIC (the V2Ray kind).
 - **Options:** the old Shadowsocks stream ciphers (`aes-256-cfb` and the like); Hysteria2 certificate pinning (`pinSHA256`): such a link is refused rather than connected without the pin.
 
-Some link parameters come from Xray and have no sing-box counterpart, so a server that needs them does not work in Silent Route: the XHTTP transport, VLESS encryption, post-quantum Reality verification (`pqv`), and TLS fragmentation of a Reality handshake (see [Known limitations](#known-limitations)).
+VLESS Reality servers (over TCP or gRPC) are carried by Xray, Reality's own implementation, so its newer options work: post-quantum Reality verification (`pqv`), the hybrid X25519MLKEM768 key exchange, the spider path (`spx`). See [Xray](#xray). Other Xray-only parameters are still not supported: the XHTTP transport, VLESS encryption, and TLS fragmentation of a Reality handshake (see [Known limitations](#known-limitations)).
+
+### Xray
+
+sing-box 1.13's Reality fails the handshake with servers on recent Xray (`reality verification failed`), so Silent Route runs Xray (pinned, 26.11.9) next to sing-box for VLESS Reality servers over TCP or gRPC without multiplexing. sing-box stays the engine: the TUN, DNS, the routes, the kill switch and the server checks are its, as for every server.
+
+- To sing-box, each such server is a SOCKS proxy on 127.0.0.1, one port per server, with a fresh password at every start. Routes, failover and the menu treat it as any other server.
+- Xray never touches the network itself: it reaches its servers back through a SOCKS port of sing-box's that sends them direct, before any route of the profile. So sing-box resolves the server's name outside every tunnel, binds to the physical interface and follows the Mac from one network to another, and pf's kill switch sees only sing-box going out.
+- The two run as one engine: started together (Xray first, ready once it listens), and when either ends the other is stopped and the helper reconnects both behind the kill switch. Its warnings go to the session log.
+- The cost: two hops on 127.0.0.1. On a home connection behind DPI, the speed through them was within 3% of Xray alone on the same server.
 
 ### Known limitations
 
@@ -76,7 +85,7 @@ Some link parameters come from Xray and have no sing-box counterpart, so a serve
 - **Traffic to addresses sent direct by macOS is not in Monitor**: it never passes sing-box.
 - **A direct route limited to some apps, ports or one protocol stays with sing-box**, which decides a UDP socket once, by the first address it sends to. A program that talks to many hosts from one socket (a torrent client, a call) sends all of it the way of the first one such a route matches.
 - **Stand-in addresses after turning the VPN off.** Sites that got one (`198.18.0.0/15`) open again as soon as the app looks the name up anew, usually within seconds.
-- **Reality servers behind DPI that reads the server name.** Some networks block a Reality connection by the server name in its first TLS message. Xray-based clients get through by splitting that message (TLS fragmentation). sing-box (checked in 1.13 and 1.14) does not split the Reality handshake, so Silent Route cannot connect to such a server from such a network. Where possible, use the same server over another protocol: VLESS or Trojan with ordinary TLS, or Hysteria2.
+- **Reality servers behind DPI that reads the server name.** Some networks block a Reality connection by the server name in its first TLS message. Xray-based clients get through by splitting that message (TLS fragmentation). Silent Route does not turn that on for Xray yet, so it cannot connect to such a server from such a network. Where possible, use the same server over another protocol: VLESS or Trojan with ordinary TLS, or Hysteria2.
 
 ## Installation
 
@@ -112,7 +121,7 @@ Settings › Uninstall Silent Route…, the `Uninstall Silent Route.command` in 
 - **Kill switch:** sing-box runs with the `_silentroute` group, and the pf anchor `com.apple/silentroute` passes only that group's traffic on physical interfaces (plus loopback, DHCP, optionally the LAN, and while the tunnel is up the addresses routes send direct). Anything not sent by sing-box is dropped, whatever the routing table says. The main ruleset and other anchors are left alone.
 - **Direct by address:** the TUN leaves a direct route's addresses out of its routes, and pf lets the same ones out; both come from one snapshot of the lists, taken at each start. Emergency Restore removes whatever routes a killed sing-box left.
 - **Failover:** every 10 seconds the helper measures the servers in use through the clash API and picks, per route, the first that answers. If sing-box exits, the pf rules stay and the helper reconnects with backoff.
-- **Integrity:** binaries are copied into root-owned directories, and sing-box's SHA-256 is checked against `singbox.pin` before each launch. Logs are written into the user's folder without following symlinks, as new 0600 files.
+- **Integrity:** binaries are copied into root-owned directories, and the SHA-256 of sing-box and Xray is checked against `singbox.pin` and `xray.pin` before each launch. Logs are written into the user's folder without following symlinks, as new 0600 files.
 - **Menu bar agent:** macOS lets only apps without a Dock icon show menus over another app's full-screen window — the system's own menu bar items belong to such agents too. So the menu bar item lives in `Silent Route Menu.app` (`Contents/Helpers`, `LSUIElement`), which the app starts with one end of a socket pair as its standard input; nothing else can talk on it. The agent only shows the app's state and hands every click back; the app stays the one place where things happen (unsaved changes, alerts, updates), so the agent never talks to the helper. An agent that crashes or hangs is restarted; if it keeps failing, the app shows the item itself, as before. The agent quits with the app.
 - **Lists:** the helper downloads a profile's lists into a root-only folder, checks the ones profiles use daily (and removes those no profile uses any more), and swaps a file only after sing-box has read it whole; a running VPN picks up a new version without reconnecting.
 
@@ -142,16 +151,19 @@ Swift 6 and the macOS 26 SDK (Xcode 26 or its Command Line Tools).
 
 ```sh
 scripts/build-app.sh      # build/Silent Route.app, universal, self-signed
-scripts/test.sh           # unit tests; generated configs checked with `sing-box check`
+scripts/build-app.sh --testbuild   # build/Silent Route TestBuild.app (see below)
+scripts/test.sh           # unit tests; generated configs checked with `sing-box check` and `xray -test`
 swift run ui-snapshots    # renders views to PNG
 sudo experiments/integration/run.sh   # end-to-end test on a real Mac (briefly turns off networking)
 ```
 
 Releases are built by GitHub Actions on a `v*` tag.
 
+**Silent Route TestBuild** (`--testbuild`, compiled with `SR_TESTBUILD`; `Sources/VPNCore/Identity.swift`) is an app of its own, installed next to Silent Route: its own bundle id and settings, helper and LaunchDaemon (`org.silentroute.testbuild.helper`), files in `/Library/Application Support/Silent Route TestBuild`, logs, pf anchors, `_silentroutetest` group, `sroute-testbuild` command, TUN address (172.19.0.9) and updates (`Silent-Route-TestBuild-<version>.dmg`; each app's updater takes only its own images). Removing one leaves the other. The two can be installed together but not connected at once: each takes the other's tunnel for another VPN's and refuses to start. Its icon carries the test mark.
+
 | Directory | Contents |
 |---|---|
-| `Sources/VPNCore` | model, link parser, sing-box and pf generators (no I/O) |
+| `Sources/VPNCore` | model, link parser, sing-box, Xray and pf generators (no I/O) |
 | `Sources/VPNHelperKit` | helper state machine, pfctl / sing-box / network adapters |
 | `Sources/SilentRouteHelper` | helper executable |
 | `Sources/SilentRouteUI`, `Sources/SilentRouteApp` | app |
@@ -165,4 +177,4 @@ VPN software is restricted in some countries; make sure using it is legal where 
 
 ## License
 
-GPL-3.0, see [LICENSE](LICENSE). Release builds include an unmodified sing-box binary (GPL-3.0-or-later, © nekohasekai) with its source attached to each release. Silent Route is not affiliated with the sing-box project.
+GPL-3.0, see [LICENSE](LICENSE). Release builds include an unmodified sing-box binary (GPL-3.0-or-later, © nekohasekai) and an unmodified Xray binary (MPL-2.0, © Project X), each with its source attached to each release. Silent Route is not affiliated with the sing-box or Xray projects.

@@ -3,6 +3,9 @@
 #
 #   scripts/build-app.sh            release build
 #   scripts/build-app.sh --debug    debug build (faster, unoptimised)
+#   scripts/build-app.sh --testbuild  Silent Route TestBuild: an app of its own
+#                                   (VPNCore/Identity.swift), installed next to
+#                                   the release with its own helper and files
 #
 # Needs only the Command Line Tools: each architecture is compiled separately
 # with --triple and merged with lipo, so no Xcode build system is involved.
@@ -14,18 +17,24 @@
 #   Contents/Helpers/Silent Route Menu.app   the menu bar item (agent app, no Dock icon)
 #   Contents/Resources/install-helper.sh  run as root by the app
 #   Contents/Resources/sing-box/          pinned binaries for both CPUs, their licence
+#   Contents/Resources/xray/              the same for Xray (VLESS Reality)
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG=release
 DEMO=0
+TESTBUILD=0
 case "${1:-}" in
   --debug) CONFIG=debug ;;
   # The UI demo: the app alone, with a helper in memory (DemoBackend) — no
   # helper, CLI or sing-box in the bundle, its own bundle id and settings,
   # so it runs next to the real app and never touches the network.
   --demo) DEMO=1 ;;
+  # Compiled with SR_TESTBUILD: every name the app, helper and installer
+  # use is the TestBuild's own, so the two never touch each other's files
+  # and removing one leaves the other.
+  --testbuild) TESTBUILD=1 ;;
 esac
 
 # A test build carries another name (SR_APP_NAME="Silent Route TestBuild"),
@@ -41,6 +50,12 @@ if [ "$DEMO" = 1 ]; then
   # Its own build folder: the flag must not leak into the real app's objects.
   SCRATCH=.build-demo
   SWIFT_FLAGS=(-Xswiftc -DSR_DEMO)
+fi
+if [ "$TESTBUILD" = 1 ]; then
+  APP_NAME="Silent Route TestBuild"
+  BUNDLE_ID="org.silentroute.testbuild"
+  SCRATCH=.build-testbuild
+  SWIFT_FLAGS=(-Xswiftc -DSR_TESTBUILD)
 fi
 MIN_OS="14.0"
 # The release version comes from the latest tag (v1.2.3) unless SR_VERSION
@@ -68,6 +83,8 @@ AGENT_ID="$BUNDLE_ID.menu"
 
 [ -x Resources/sing-box/sing-box-darwin-arm64 ] && [ -x Resources/sing-box/sing-box-darwin-amd64 ] \
   && [ -f Resources/sing-box/LICENSE ] || scripts/fetch-sing-box.sh
+[ "$DEMO" = 1 ] || { [ -x Resources/xray/xray-darwin-arm64 ] && [ -x Resources/xray/xray-darwin-amd64 ] \
+  && [ -f Resources/xray/LICENSE ]; } || scripts/fetch-xray.sh
 
 for arch in arm64 x86_64; do
   echo "==> building $arch ($CONFIG)"
@@ -79,7 +96,7 @@ done
 
 APP="build/$APP_NAME.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/sing-box"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/sing-box" "$APP/Contents/Resources/xray"
 
 for p in "${PRODUCTS[@]}"; do
   lipo -create "$SCRATCH/arm64-apple-macosx/$CONFIG/$p" "$SCRATCH/x86_64-apple-macosx/$CONFIG/$p" \
@@ -101,8 +118,22 @@ if [ "$DEMO" = 0 ]; then
   install -m 0755 Resources/install-helper.sh "$APP/Contents/Resources/"
   install -m 0755 Resources/sing-box/sing-box-darwin-arm64 Resources/sing-box/sing-box-darwin-amd64 \
     "$APP/Contents/Resources/sing-box/"
+  cp Resources/xray/LICENSE "$APP/Contents/Resources/xray/LICENSE"
+  install -m 0755 Resources/xray/xray-darwin-arm64 Resources/xray/xray-darwin-amd64 "$APP/Contents/Resources/xray/"
+  if [ "$TESTBUILD" = 1 ]; then
+    # The installer's names (see its "Who this is"), the TestBuild's.
+    sed -i '' \
+      -e 's|^NAME="Silent Route"$|NAME="Silent Route TestBuild"|' \
+      -e 's|^BUNDLE_ID="org.silentroute.app"$|BUNDLE_ID="org.silentroute.testbuild"|' \
+      -e 's|^GROUP="_silentroute"$|GROUP="_silentroutetest"|' \
+      -e 's|^ANCHOR_NAME="silentroute"$|ANCHOR_NAME="silentroute-testbuild"|' \
+      -e 's|^CLI_LINK="sroute"$|CLI_LINK="sroute-testbuild"|' \
+      "$APP/Contents/Resources/install-helper.sh"
+    [ "$(grep -cE '^(NAME="Silent Route TestBuild"|BUNDLE_ID="org.silentroute.testbuild"|GROUP="_silentroutetest"|ANCHOR_NAME="silentroute-testbuild"|CLI_LINK="sroute-testbuild")$' \
+      "$APP/Contents/Resources/install-helper.sh")" = 5 ] || { echo "the installer's names were not all changed" >&2; exit 1; }
+  fi
 else
-  rmdir "$APP/Contents/Resources/sing-box"
+  rmdir "$APP/Contents/Resources/sing-box" "$APP/Contents/Resources/xray"
 fi
 # Only the real app opens .srprofile files from Finder.
 if [ "$DEMO" = 0 ]; then
@@ -110,7 +141,7 @@ if [ "$DEMO" = 0 ]; then
   <array>
     <dict>
       <key>UTTypeIdentifier</key>         <string>$BUNDLE_ID.profile</string>
-      <key>UTTypeDescription</key>        <string>Silent Route Profile</string>
+      <key>UTTypeDescription</key>        <string>$APP_NAME Profile</string>
       <key>UTTypeConformsTo</key>         <array><string>public.json</string><string>public.data</string></array>
       <key>UTTypeIconFile</key>           <string>AppIcon</string>
       <key>UTTypeTagSpecification</key>
@@ -120,7 +151,7 @@ if [ "$DEMO" = 0 ]; then
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
-      <key>CFBundleTypeName</key>         <string>Silent Route Profile</string>
+      <key>CFBundleTypeName</key>         <string>$APP_NAME Profile</string>
       <key>CFBundleTypeRole</key>         <string>Viewer</string>
       <key>LSHandlerRank</key>            <string>Owner</string>
       <key>LSItemContentTypes</key>       <array><string>$BUNDLE_ID.profile</string></array>
@@ -192,8 +223,8 @@ if [ "$DEMO" = 0 ]; then
   codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID.cli" --timestamp=none "$APP/Contents/MacOS/sroute"
 fi
 codesign --force --sign "$IDENTITY" --identifier "$AGENT_ID" --timestamp=none "$AGENT"
-# sing-box keeps its upstream ad-hoc signature: its sha256 is pinned and
-# re-signing would change it.
+# sing-box and Xray keep their upstream ad-hoc signatures: their sha256 is
+# pinned and re-signing would change it.
 codesign --force --sign "$IDENTITY" --identifier "$BUNDLE_ID" --timestamp=none "$APP"
 sign_end
 trap - EXIT

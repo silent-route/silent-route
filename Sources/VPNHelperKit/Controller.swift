@@ -327,7 +327,12 @@ public actor Controller {
                 await lists.fetchMissing(new)
                 env.lists = await lists.local(RuleLists.urls(new))
             }
-            do { _ = try SingBoxConfig.generate(new, env: env) } catch { throw .failed(error.description) }
+            // Xray's ports are taken at the start; any do for the check.
+            env.xray = .placeholder(for: XrayConfig.tunnels(of: new))
+            do {
+                _ = try SingBoxConfig.generate(new, env: env)
+                _ = try XrayConfig.generate(XrayConfig.tunnels(of: new), link: env.xray!)
+            } catch { throw .failed(error.description) }
         }
         guard phase == .connected || phase == .reconnecting || phase == .off else { throw .busy(phase) }
         let guarded = profile.protectionMode != .off || new.protectionMode != .off
@@ -617,25 +622,43 @@ public actor Controller {
         try PFRules.generate(.init(tunInterface: tun, singBoxGroup: options.singBoxGroup, lan: profile.lan, direct: direct))
     }
 
-    private func makeConfig(lists: [String: SingBoxConfig.LocalList]?) throws -> Data {
+    private func makeConfig(lists: [String: SingBoxConfig.LocalList]?) throws -> EngineConfig {
         var env = options.configEnvironment
         if let lists { env.lists = lists }
         env.clashAPISecret = Secret.random()
         env.localDNS = localDNS
         if let logLevel { env.logLevel = logLevel }
         env.captive = nil
+        // Xray's servers: a port each, and one of sing-box's for Xray.
+        let viaXray = XrayConfig.tunnels(of: profile)
+        let xrayPorts = viaXray.isEmpty ? 0 : viaXray.count + 1
         if let localPorts = options.localPorts {
-            guard let ports = localPorts(2), ports.count == 2 else {
+            guard let ports = localPorts(2 + xrayPorts), ports.count == 2 + xrayPorts else {
                 throw CommandError.failed("No free local port for sing-box")
             }
             env.captive = .init(port: ports[0], username: "silentroute", password: Secret.random())
             env.clashAPIPort = ports[1]
+            if xrayPorts > 0 {
+                env.xray = Self.xrayLink(viaXray, ports: Array(ports[2...]))
+            }
+        } else if xrayPorts > 0 {
+            env.xray = Self.xrayLink(viaXray, ports: (0..<UInt16(xrayPorts)).map { 47000 + $0 })
         }
         let data = try SingBoxConfig.generate(profile, env: env).encoded()
+        let xray = try env.xray.flatMap { try XrayConfig.generate(viaXray, link: $0, logLevel: env.logLevel)?.encoded() }
         direct = SingBoxConfig.directAddresses(profile, env: env)
         api = (env.clashAPIPort, env.clashAPISecret)
         captiveProxy = env.captive
-        return data
+        return EngineConfig(singBox: data, xray: xray)
+    }
+
+    /// The link to Xray on these ports: the first is sing-box's for Xray,
+    /// the rest Xray's, one per server; fresh passwords on both sides.
+    static func xrayLink(_ tunnels: [Tunnel], ports: [UInt16]) -> XrayConfig.Link {
+        var mine: [UUID: UInt16] = [:]
+        for (t, p) in zip(tunnels, ports.dropFirst()) { mine[t.id] = p }
+        return XrayConfig.Link(dial: .init(port: ports[0], username: "xray", password: Secret.random()),
+                               ports: mine, username: "silentroute", password: Secret.random())
     }
 
     /// The Wi-Fi login proxy, while a network wants a login: for the
@@ -721,7 +744,7 @@ public actor Controller {
             guard epoch == my else { return }
         }
 
-        let config: Data
+        let config: EngineConfig
         let blocked: String
         localDNS = await network.prepareLocalDNS()
         guard epoch == my else { return }

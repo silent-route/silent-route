@@ -249,15 +249,15 @@ public struct SettingsView: View {
                     .onChange(of: logsInBackups) { _, _ in Preferences.applyLogFolderSettings() }
                 Toggle("Let Spotlight index logs", isOn: $logsIndexed)
                     .onChange(of: logsIndexed) { _, _ in Preferences.applyLogFolderSettings() }
-                Text("Logs are kept in ~/Library/Logs/Silent Route, readable only by you. They can name the sites you open and your servers, so by default they are left out of backups and out of Spotlight search.")
+                Text("Logs are kept in ~/Library/Logs/\(Identity.name), readable only by you. They can name the sites you open and your servers, so by default they are left out of backups and out of Spotlight search.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Section {
-                Button("Uninstall Silent Route…", role: .destructive) { confirmUninstall = true }
+                Button("Uninstall \(Identity.name)…", role: .destructive) { confirmUninstall = true }
                     .foregroundStyle(.red)
                     .disabled(model.busy)
-                Text("Removes everything: the helper, profiles, logs, settings and the app itself. macOS asks for an administrator password. Without the app: run “Uninstall Silent Route.command” in /Library/Application Support/Silent Route.")
+                Text("Removes everything: the helper, profiles, logs, settings and the app itself. macOS asks for an administrator password. Without the app: run “Uninstall \(Identity.name).command” in \(Identity.root).")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -323,13 +323,13 @@ public struct SettingsView: View {
 
     private var uninstallSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Uninstall Silent Route?", systemImage: "trash").font(.title3.weight(.semibold))
+            Label("Uninstall \(Identity.name)?", systemImage: "trash").font(.title3.weight(.semibold))
             Text("The VPN turns off, all blocking is lifted and the network goes back to normal. The helper, all profiles (servers and routes) and settings are deleted, and the app moves to the Trash.")
                 .fixedSize(horizontal: false, vertical: true)
             Toggle("Keep a copy of each user's profiles in their home folder", isOn: $keepProfiles)
             VStack(alignment: .leading, spacing: 2) {
                 Toggle("Delete session logs", isOn: $deleteLogs)
-                Text("The logs in ~/Library/Logs/Silent Route of every user of this Mac.")
+                Text("The logs in ~/Library/Logs/\(Identity.name) of every user of this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.leading, 20)
             }

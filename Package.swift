@@ -33,12 +33,12 @@ let package = Package(
         // with fakes; the LaunchDaemon executable is a thin shell around it.
         .target(
             name: "VPNHelperKit",
-            dependencies: ["VPNCore"],
+            dependencies: ["VPNCore", "VPNRuntime"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
             name: "VPNHelperKitTests",
-            dependencies: ["VPNHelperKit", "VPNCore"],
+            dependencies: ["VPNHelperKit", "VPNCore", "VPNRuntime"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         // Messages between the app/CLI and the helper, and the XPC client.
@@ -86,7 +86,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SilentRouteUITests",
-            dependencies: ["SilentRouteUI"],
+            dependencies: ["SilentRouteUI", "VPNCore"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(

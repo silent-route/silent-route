@@ -6,7 +6,7 @@ public struct SystemNetwork: NetworkInspector {
     let dns: SystemDNS
     let dnsGuard = LocalDNSGuard()
 
-    public init(dnsBackup: URL = URL(fileURLWithPath: "/Library/Application Support/Silent Route/run/dns-backup.plist")) {
+    public init(dnsBackup: URL = URL(fileURLWithPath: Identity.root + "/run/dns-backup.plist")) {
         dns = SystemDNS(backupURL: dnsBackup)
     }
 

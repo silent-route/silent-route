@@ -32,6 +32,7 @@ actor World {
     var selections: [String: String] = [:]
     /// The config sing-box was last started with.
     var lastConfig: Data?
+    var lastXrayConfig: Data?
     /// Its log level.
     var logLevel: String? {
         guard let d = lastConfig, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
@@ -101,12 +102,12 @@ extension World {
 
 struct FakeEngine: Engine {
     let world: World
-    func check(config: Data) async throws {
+    func check(config: EngineConfig) async throws {
         await world.record("engine.check")
         if await world.checkFails { throw TestError("bad config") }
     }
-    func launch(config: Data, onExit: @escaping @Sendable (Int32) -> Void) async throws -> Int32 {
-        await world.set { $0.lastConfig = config }
+    func launch(config: EngineConfig, onExit: @escaping @Sendable (Int32) -> Void) async throws -> Int32 {
+        await world.set { $0.lastConfig = config.singBox; $0.lastXrayConfig = config.xray }
         if await world.launchFails { await world.record("engine.launch(failed)"); throw TestError("launch failed") }
         let pid = await world.set2 { w in
             let pid = w.nextPID
@@ -236,11 +237,12 @@ struct Harness {
                             proto: .hysteria2(Hysteria2(password: "p", tls: TLS(serverName: "b.example.org"))))
 
     init(killSwitch: KillSwitchMode = .whileConnected, saved: PersistedState? = nil, boot: Date = Date(timeIntervalSince1970: 500_000),
-         captivePort: UInt16? = nil, ruleLists: Controller.RuleListHooks? = nil) {
+         captivePort: UInt16? = nil, ruleLists: Controller.RuleListHooks? = nil, tunnels: [Tunnel]? = nil) {
         store = FakeStore(saved)
         clock = FakeClock(boot: boot)
-        var profile = Profile.example(tunnels: [Self.h2, Self.h2b])
-        profile.defaultRoute.target = .servers([Self.h2.id, Self.h2b.id])
+        let tunnels = tunnels ?? [Self.h2, Self.h2b]
+        var profile = Profile.example(tunnels: tunnels)
+        profile.defaultRoute.target = .servers(tunnels.map(\.id))
         // Kill switches are per route; "off" means off on every route.
         if killSwitch == .off {
             profile.defaultRoute.killSwitch = false

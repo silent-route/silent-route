@@ -20,9 +20,17 @@ enum Fixtures {
                             tls: TLS(serverName: "www.example.com", fingerprint: "chrome",
                                      reality: .init(publicKey: "ZcUXAS9Ch2aP6IAJBcrLFmdPtjQxAm1sWaA2hvpWtXc", shortID: "ab12")))))
 
-    static let env = SingBoxConfig.Environment(
-        cacheFile: "/Library/Application Support/Silent Route/run/cache.db",
-        clashAPIPort: 19090, clashAPISecret: "SECRET", lists: lists(in: "/Library/Application Support/Silent Route/rules"))
+    static let env: SingBoxConfig.Environment = {
+        var e = SingBoxConfig.Environment(
+            cacheFile: "/Library/Application Support/Silent Route/run/cache.db",
+            clashAPIPort: 19090, clashAPISecret: "SECRET", lists: lists(in: "/Library/Application Support/Silent Route/rules"))
+        e.xray = xray
+        return e
+    }()
+
+    /// Xray's side for the Reality server (`XrayConfig`).
+    static let xray = XrayConfig.Link(dial: .init(port: 19100, username: "xray", password: "XRAY-DIAL"),
+                                      ports: [vlessID: 19101], username: "silentroute", password: "XRAY-IN")
 
     /// The example's lists, as the helper keeps them in `dir`: the site
     /// lists match names, the country's addresses do not.
@@ -204,10 +212,13 @@ enum Fixtures {
 
     @Test func ruleOrderAndSemantics() throws {
         let cfg = try SingBoxConfig.generate(Fixtures.profile, env: Fixtures.env)
-        guard case .array(let rules)? = cfg["route"]?["rules"] else { Issue.record("no rules"); return }
+        guard case .array(let all)? = cfg["route"]?["rules"] else { Issue.record("no rules"); return }
+        // Xray's own connections first, straight out (XrayConfigTests); then
         // sniff, hijack-dns, the TUN's own networks refused, LAN, then user
         // rules in order (a route through servers preceded by its ping
         // refusal); disabled rule absent; the default route's ping refusal last.
+        #expect(all.first == SingBoxConfig.xrayDialRule)
+        let rules = Array(all.dropFirst())
         #expect(rules.count == 4 + 5 + 2)
         #expect(rules[2]["ip_cidr"] == ["172.19.0.4/30", "fdfe:dcba:9876::4/126"])
         #expect(rules[2]["action"] == "reject")

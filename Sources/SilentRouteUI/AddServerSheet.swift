@@ -267,6 +267,8 @@ struct AddServerSheet: View {
                 if draft.security == .reality && choice {
                     TextField("Reality public key", text: $draft.realityKey)
                     TextField("Reality short ID", text: $draft.realityShortID, prompt: Text("optional"))
+                    TextField("Spider path", text: $draft.realitySpider, prompt: Text("optional, e.g. /"))
+                    TextField("Post-quantum key", text: $draft.realityPQV, prompt: Text("ML-DSA-65, optional"))
                 } else {
                     Toggle("Allow insecure certificate", isOn: $draft.insecure)
                 }

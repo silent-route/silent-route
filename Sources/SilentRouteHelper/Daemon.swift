@@ -340,7 +340,9 @@ final class Service: NSObject, HelperXPCProtocol, @unchecked Sendable {
                 let report: Probe.Report
                 do {
                     binary = try engine.verifiedBinary()
-                    report = try await Probe.run(t, singBox: binary,
+                    // Xray next to it for a server Xray carries.
+                    let xray = XrayConfig.carries(t) ? try engine.verifiedXray() : nil
+                    report = try await Probe.run(t, singBox: binary, xray: xray,
                                                  launcher: [paths.helper.path, "exec-engine", String(group)], direct: true)
                 } catch {
                     await probes.leave()

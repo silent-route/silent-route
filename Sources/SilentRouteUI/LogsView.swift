@@ -45,7 +45,7 @@ struct LogsView: View {
                 ContentUnavailableView("No Sessions Yet", systemImage: "doc.text",
                                        description: Text(model.keptSessions == 0
                                                          ? "Session logs are turned off in Settings › Advanced."
-                                                         : "Each time you turn the VPN on, its session is logged here and in ~/Library/Logs/Silent Route. The last \(model.keptSessions) are kept, and only you can see yours — other users of this Mac see only their own."))
+                                                         : "Each time you turn the VPN on, its session is logged here and in ~/Library/Logs/\(Identity.name). The last \(model.keptSessions) are kept, and only you can see yours — other users of this Mac see only their own."))
             } else {
                 // The standard look, like the profiles in the sidebar.
                 List(sessions, selection: $selected) { s in
@@ -122,7 +122,7 @@ struct LogsView: View {
                 } label: {
                     Label("Show in Finder", systemImage: "folder")
                 }
-                .help("Your logs are files in ~/Library/Logs/Silent Route — only you can open them")
+                .help("Your logs are files in ~/Library/Logs/\(Identity.name) — only you can open them")
             }
             ToolbarItem(placement: .automatic) {
                 Menu {

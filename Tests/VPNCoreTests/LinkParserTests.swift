@@ -169,16 +169,26 @@ import Testing
         #expect(v.transport == .tcp)
         #expect(v.tls?.serverName == "www.example.com")
         #expect(v.tls?.fingerprint == "chrome")
-        #expect(v.tls?.reality == TLS.Reality(publicKey: "PUBKEYbase64_-x", shortID: "6ba85179e30d4fc2"))
-        #expect(r.warnings == ["\"spx=/\" ignored: sing-box has no Reality spider"])
+        // The spider path is kept: Xray carries Reality (XrayConfig).
+        #expect(v.tls?.reality == TLS.Reality(publicKey: "PUBKEYbase64_-x", shortID: "6ba85179e30d4fc2", spiderX: "/"))
+        #expect(r.warnings.isEmpty)
         #expect(r.tunnel.proto.displayName == "VLESS Reality")
+        #expect(XrayConfig.carries(r.tunnel))
     }
 
-    @Test func vlessPostQuantumRealityIsRefused() {
-        // sing-box 1.13 rejects the whole config over this field.
-        #expect(throws: (any Error).self) {
-            try LinkParser.parse("vless://\(Self.uuid)@h.example.org:443?security=reality&pbk=k&pqv=MLDSA65KEY")
-        }
+    @Test func vlessPostQuantumReality() throws {
+        // Xray's: the server's ML-DSA-65 key, and the hybrid key exchange
+        // hint, which needs nothing (Xray offers it as the browser does).
+        let r = try LinkParser.parse("vless://\(Self.uuid)@h.example.org:443?security=reality&pbk=k&sid=ab"
+                                     + "&pqv=MLDSA65KEY&spx=%2F0a1b2c3d4e5f607&support-x25519mlkem768=true&fp=firefox")
+        guard case .vless(let v) = r.tunnel.proto else { Issue.record("not vless"); return }
+        #expect(v.tls?.reality?.mldsa65Verify == "MLDSA65KEY")
+        #expect(v.tls?.reality?.spiderX == "/0a1b2c3d4e5f607")
+        #expect(r.warnings.isEmpty)
+        // And back: the link the app exports has them too.
+        let again = try LinkParser.parse(LinkBuilder.link(for: r.tunnel))
+        guard case .vless(let w) = again.tunnel.proto else { Issue.record("not vless"); return }
+        #expect(w.tls?.reality == v.tls?.reality)
     }
 
     @Test func vlessWebSocketTLS() throws {

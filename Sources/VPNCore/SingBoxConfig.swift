@@ -26,6 +26,10 @@ public enum SingBoxConfig {
         /// macOS is then pointed at each interface's own address, which is
         /// reachable even by queries it scopes to that interface.
         public var localDNS = false
+        /// Xray's side, for the servers it carries (`XrayConfig`): its ports
+        /// and sing-box's port it connects through. Needed whenever the
+        /// profile has such a server.
+        public var xray: XrayConfig.Link?
 
         public init(cacheFile: String, clashAPIPort: UInt16, clashAPISecret: String,
                     lists: [String: LocalList] = [:], logLevel: String = "warn") {
@@ -70,11 +74,13 @@ public enum SingBoxConfig {
     /// How long connecting to a server may take (see `outbound`).
     static let serverConnectTimeout = "15s"
     static let captiveTag = "captive-in"
+    /// The inbound Xray reaches its servers through (`XrayConfig`).
+    static let xrayDialTag = "xray-dial"
     /// The inbound answering DNS on port 53 of this Mac.
     static let localDNSTag = "dns-in"
     /// Inside the TUN's /30, next to its own address: macOS's resolver is
     /// pointed here while connected, and sing-box answers (hijack-dns).
-    public static let tunDNS = "172.19.0.6"
+    public static let tunDNS = Identity.tunNet4.dns
 
     public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
         case invalidProfile([String])
@@ -109,14 +115,14 @@ public enum SingBoxConfig {
     /// The address of the TUN interface; the helper finds the interface by
     /// it. Deliberately not sing-box's usual 172.19.0.1, so
     /// another sing-box-based VPN is never mistaken for ours.
-    public static let tunAddress4 = "172.19.0.5/30"
-    public static let tunAddress6 = "fdfe:dcba:9876::5/126"
+    public static let tunAddress4 = Identity.tunNet4.address + "/30"
+    public static let tunAddress6 = Identity.tunNet6.address + "/126"
     /// The networks of those addresses. Nothing is ever sent there: a
     /// connection to the TUN's own address would be routed out (it is a
     /// private address), come back in through the TUN and go out again, for
     /// ever — a program connecting to itself on that address (a torrent
     /// client does) once made thousands of connections a second.
-    static let tunNetworks = ["172.19.0.4/30", "fdfe:dcba:9876::4/126"]
+    static let tunNetworks = [Identity.tunNet4.base + "/30", Identity.tunNet6.base + "/126"]
     /// Where the names of routes through servers above a route macOS sends
     /// direct get their addresses (`faked`): benchmark space (RFC 2544),
     /// which no site has.
@@ -138,9 +144,11 @@ public enum SingBoxConfig {
         let system = systemRoutes(routes, profile, env)
         let fakedRoutes = faked(routes, system)
 
+        let xray = try xrayLink(for: XrayConfig.tunnels(of: profile), env)
+
         // Outbounds: every server; per route that uses servers a selector
         // over them; direct.
-        var outbounds: [JSON] = profile.tunnels.map { outbound($0, tag: tag($0.id)) }
+        var outbounds: [JSON] = profile.tunnels.map { outbound($0, tag: tag($0.id), xray: xray) }
         for r in profile.serverRoutes {
             var members = profile.chain(of: r).map(tag)
             if !r.killSwitch { members.append(directTag) }
@@ -165,6 +173,13 @@ public enum SingBoxConfig {
             // Whatever arrives there is a query for sing-box's DNS, never
             // something to pass on.
             routeRules.insert(["inbound": [.string(localDNSTag)], "action": "hijack-dns"], at: 0)
+        }
+        if xray != nil {
+            // Xray's own connections to its servers: straight out, before
+            // any rule of the profile's could send them into a tunnel (a
+            // route for the site Reality imitates, say).
+            // (After the local DNS port's rule, which concerns only it.)
+            routeRules.insert(xrayDialRule, at: env.localDNS ? 1 : 0)
         }
         if env.captive != nil {
             // The login page's proxy: straight out, resolved by the router.
@@ -278,7 +293,7 @@ public enum SingBoxConfig {
             ]] } ?? []) + (env.localDNS ? [[
                 "type": "direct", "tag": .string(localDNSTag),
                 "listen": "0.0.0.0", "listen_port": 53,
-            ]] : [])),
+            ]] : []) + (xray.map { [xrayDialInbound($0)] } ?? [])),
             "outbounds": .array(outbounds),
             "route": .object(route),
             "experimental": [
@@ -412,12 +427,17 @@ public enum SingBoxConfig {
     ///     on the Mac can use it while the check runs.
     ///   - direct: bind to the physical interface, past any tunnel — the
     ///     helper's checks, made the way the real connection is made.
+    ///   - xray: for a server Xray carries (`XrayConfig`), its side of the
+    ///     check; it is run next to this one.
     public static func probe(_ tunnel: Tunnel, socksPort: UInt16, dns: DNSSettings = .default,
-                             auth: (user: String, password: String)? = nil, direct: Bool = false) -> JSON {
+                             auth: (user: String, password: String)? = nil, direct: Bool = false,
+                             xray: XrayConfig.Link? = nil) throws(Failure) -> JSON {
+        let xray = try xrayLink(for: XrayConfig.carries(tunnel) ? [tunnel] : [], xray)
         var inbound: [String: JSON] = ["type": "socks", "tag": "socks-in", "listen": "127.0.0.1", "listen_port": .int(Int(socksPort))]
         if let auth { inbound["users"] = [["username": .string(auth.user), "password": .string(auth.password)]] }
         var route: [String: JSON] = ["final": "probe", "default_domain_resolver": .string(dnsDirect)]
         if direct { route["auto_detect_interface"] = true }
+        if xray != nil { route["rules"] = [xrayDialRule] }
         return [
             "log": ["level": "warn"],
             "dns": [
@@ -425,8 +445,8 @@ public enum SingBoxConfig {
                 "final": .string(dnsDirect),
                 "strategy": "ipv4_only",
             ],
-            "inbounds": [.object(inbound)],
-            "outbounds": [outbound(tunnel, tag: "probe"), ["type": "direct", "tag": .string(directTag)]],
+            "inbounds": .array([.object(inbound)] + (xray.map { [xrayDialInbound($0)] } ?? [])),
+            "outbounds": [outbound(tunnel, tag: "probe", xray: xray), ["type": "direct", "tag": .string(directTag)]],
             "route": .object(route),
         ]
     }
@@ -695,9 +715,44 @@ public enum SingBoxConfig {
         return out
     }
 
+    // MARK: - Xray
+
+    /// The link to Xray when these servers need it: one port for each.
+    static func xrayLink(for tunnels: [Tunnel], _ env: Environment) throws(Failure) -> XrayConfig.Link? {
+        try xrayLink(for: tunnels, env.xray)
+    }
+
+    static func xrayLink(for tunnels: [Tunnel], _ link: XrayConfig.Link?) throws(Failure) -> XrayConfig.Link? {
+        guard !tunnels.isEmpty else { return nil }
+        guard let link, tunnels.allSatisfy({ link.ports[$0.id] != nil }) else {
+            throw .badEnvironment("no local port for Xray")
+        }
+        return link
+    }
+
+    static let xrayDialRule: JSON = ["inbound": [.string(xrayDialTag)], "action": "route", "outbound": .string(directTag)]
+
+    /// sing-box's port for Xray's own connections, with its password.
+    static func xrayDialInbound(_ link: XrayConfig.Link) -> JSON {
+        [
+            "type": "socks", "tag": .string(xrayDialTag),
+            "listen": "127.0.0.1", "listen_port": .int(Int(link.dial.port)),
+            "users": [["username": .string(link.dial.username), "password": .string(link.dial.password)]],
+        ]
+    }
+
     // MARK: - Outbounds
 
-    static func outbound(_ t: Tunnel, tag: String) -> JSON {
+    /// A server as sing-box's outbound; one Xray carries, as its port on
+    /// this Mac.
+    static func outbound(_ t: Tunnel, tag: String, xray: XrayConfig.Link? = nil) -> JSON {
+        if let xray, XrayConfig.carries(t), let port = xray.ports[t.id] {
+            return [
+                "type": "socks", "tag": .string(tag), "version": "5",
+                "server": "127.0.0.1", "server_port": .int(Int(port)),
+                "username": .string(xray.username), "password": .string(xray.password),
+            ]
+        }
         var o: [String: JSON] = [
             "tag": .string(tag),
             "server": .string(t.server.host),

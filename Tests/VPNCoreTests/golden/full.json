@@ -328,6 +328,18 @@
       "stack" : "gvisor",
       "tag" : "tun-in",
       "type" : "tun"
+    },
+    {
+      "listen" : "127.0.0.1",
+      "listen_port" : 19100,
+      "tag" : "xray-dial",
+      "type" : "socks",
+      "users" : [
+        {
+          "password" : "XRAY-DIAL",
+          "username" : "xray"
+        }
+      ]
     }
   ],
   "log" : {
@@ -356,26 +368,13 @@
       "type" : "hysteria2"
     },
     {
-      "connect_timeout" : "15s",
-      "flow" : "xtls-rprx-vision",
-      "server" : "203.0.113.10",
-      "server_port" : 443,
+      "password" : "XRAY-IN",
+      "server" : "127.0.0.1",
+      "server_port" : 19101,
       "tag" : "t-00000000-0000-0000-0000-0000000000b2",
-      "tls" : {
-        "enabled" : true,
-        "reality" : {
-          "enabled" : true,
-          "public_key" : "ZcUXAS9Ch2aP6IAJBcrLFmdPtjQxAm1sWaA2hvpWtXc",
-          "short_id" : "ab12"
-        },
-        "server_name" : "www.example.com",
-        "utls" : {
-          "enabled" : true,
-          "fingerprint" : "chrome"
-        }
-      },
-      "type" : "vless",
-      "uuid" : "11111111-2222-3333-4444-555555555555"
+      "type" : "socks",
+      "username" : "silentroute",
+      "version" : "5"
     },
     {
       "default" : "t-00000000-0000-0000-0000-0000000000b2",
@@ -437,6 +436,13 @@
       }
     ],
     "rules" : [
+      {
+        "action" : "route",
+        "inbound" : [
+          "xray-dial"
+        ],
+        "outbound" : "direct"
+      },
       {
         "action" : "sniff"
       },

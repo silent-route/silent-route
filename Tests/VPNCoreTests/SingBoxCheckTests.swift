@@ -15,7 +15,7 @@ struct SingBoxCheckTests {
 
     @Test func probeConfigIsAccepted() throws {
         try SingBox.check(SingBoxConfig.probe(Fixtures.h2, socksPort: 11099))
-        try SingBox.check(SingBoxConfig.probe(Fixtures.vless, socksPort: 11099))
+        try SingBox.check(SingBoxConfig.probe(Fixtures.vless, socksPort: 11099, xray: Fixtures.xray))
     }
 
     @Test func everyProtocolAndTransportIsAccepted() throws {
@@ -45,7 +45,7 @@ struct SingBoxCheckTests {
     /// The helper's server check: a password on the local port, and bound
     /// to the physical interface (past the VPN's tunnel).
     @Test func directProbeIsAccepted() throws {
-        let json = SingBoxConfig.probe(Fixtures.h2, socksPort: 28_124, auth: ("probe", "secret"), direct: true)
+        let json = try SingBoxConfig.probe(Fixtures.h2, socksPort: 28_124, auth: ("probe", "secret"), direct: true)
         #expect(json.text.contains("\"auto_detect_interface\" : true"))
         #expect(json.text.contains("\"users\""))
         try SingBox.check(json)
@@ -162,7 +162,7 @@ struct SingBoxCheckTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         for t in [Fixtures.h2, Fixtures.vless] {
-            let out = try SingBox.runBriefly(SingBoxConfig.probe(t, socksPort: SingBox.freePort(), auth: ("probe", "secret"), direct: true), in: dir)
+            let out = try SingBox.runBriefly(SingBoxConfig.probe(t, socksPort: SingBox.freePort(), auth: ("probe", "secret"), direct: true, xray: SingBox.xray), in: dir)
             #expect(!out.contains("WARN") && !out.contains("ERROR") && !out.contains("FATAL"), "sing-box said: \(out)")
         }
     }
@@ -251,7 +251,17 @@ enum SingBox {
         var e = Fixtures.env
         e.lists = Fixtures.lists(in: work.appendingPathComponent("rules").path)
         e.cacheFile = work.appendingPathComponent("cache.db").path
+        e.xray = xray
         return e
+    }
+
+    /// The fixture's link to Xray on free ports: runs side by side do not
+    /// fight over one.
+    static var xray: XrayConfig.Link {
+        var l = Fixtures.xray
+        l.dial.port = freePort()
+        l.ports = l.ports.mapValues { _ in freePort() }
+        return l
     }
 
     struct CheckFailed: Error, CustomStringConvertible {

@@ -1,0 +1,17 @@
+# Pinned Xray release (XTLS/Xray-core), next to sing-box for the servers it
+# carries (VLESS Reality; see Sources/VPNCore/XrayConfig.swift).
+#
+# Silent Route ships exactly this version. The helper copies it into its
+# root-owned directory and checks its sha256 before every start, so a
+# modified binary is never run as root.
+#
+# To bump: change the version, download both zips from
+# https://github.com/XTLS/Xray-core/releases (check them against their .dgst),
+# run `shasum -a 256` on the extracted `xray` binaries, update the hashes here
+# and in Sources/VPNCore/VPNCore.swift, re-run the tests.
+
+version = 26.11.9
+
+# sha256 of the extracted `xray` binary, not of the zip
+darwin-amd64 = e0421c5877c4819f672b5bc56e553502a4e14efcc17ec88691240a5d7f52cc31
+darwin-arm64 = 1b2d5ebe3a4c332203db24b81a052c6d6688a7f80705090f031b7416013ee1b2

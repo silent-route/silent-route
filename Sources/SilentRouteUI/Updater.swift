@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import VPNCore
 import Observation
 
 /// Updates from the project's GitHub releases.
@@ -8,7 +9,8 @@ import Observation
 /// Where the information comes from: the app (never the helper) asks
 /// GitHub's public API for the releases of the repository named in
 /// Info.plist (`SRUpdateRepository`, set when the app is built). A release
-/// carries `Silent-Route-<version>.dmg` and its `.sha256`. Pre-releases
+/// carries `Silent-Route-<version>.dmg` (a TestBuild's,
+/// `Silent-Route-TestBuild-<version>.dmg`) and its `.sha256`. Pre-releases
 /// (alpha, beta) are offered only to someone already running one.
 ///
 /// Installing: download, check the sha256, mount the image, check that it is a
@@ -182,7 +184,9 @@ public final class Updater {
         struct Item: Decodable { let tag_name: String; let html_url: URL; let draft: Bool; let prerelease: Bool; let assets: [Asset] }
         let releases = try JSONDecoder().decode([Item].self, from: data).compactMap { r -> Release? in
             guard !r.draft, includePrereleases || !r.prerelease,
-                  let image = r.assets.first(where: { $0.name.hasSuffix(".dmg") }),
+                  // Only this app's: a TestBuild's image is not the
+                  // release's, nor the other way round.
+                  let image = r.assets.first(where: { Identity.isOwnImage($0.name) }),
                   let sum = r.assets.first(where: { $0.name == image.name + ".sha256" })
             else { return nil }
             return Release(version: normalized(r.tag_name), page: r.html_url,
@@ -378,7 +382,7 @@ public final class Updater {
         }
     }
 
-    nonisolated static let installedHelper = "/Library/Application Support/Silent Route/bin/SilentRouteHelper"
+    nonisolated static let installedHelper = Identity.root + "/bin/SilentRouteHelper"
 
     /// Downloads and checks a release; returns the app, unpacked into `work`.
     private func download(_ release: Release, into work: URL, named name: String) async throws -> URL {

@@ -1,6 +1,13 @@
 # Pushing a tag such as v1.0.0-beta builds, tests and publishes a release
 # with a ready-to-use disk image. Tags with a suffix (-alpha, -beta) are
 # marked as pre-releases.
+#
+# On this branch (sing-box + Xray): the release is Silent Route TestBuild
+# (build-app.sh --testbuild), an app of its own with its own updates,
+# installed next to Silent Route. Tag it below the release it is built
+# on (v1.9.3-alpha.xray for 1.9.3-beta; no build counter): Silent Route's updater never
+# takes it either way (Identity.isOwnImage), and so it stays out of the way
+# of builds that predate that check too.
 name: Release
 
 on:
@@ -22,19 +29,19 @@ jobs:
           fetch-depth: 0
       - name: Xcode 26 (Liquid Glass needs its SDK)
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && swift --version
-      - name: sing-box
-        run: scripts/fetch-sing-box.sh
+      - name: sing-box and Xray
+        run: scripts/fetch-sing-box.sh && scripts/fetch-xray.sh
       - name: Tests
         run: scripts/test.sh
       - name: Build the universal app
         env:
           SR_UPDATE_REPOSITORY: ${{ github.repository }}
-        run: SR_VERSION="${GITHUB_REF_NAME#v}" scripts/build-app.sh
+        run: SR_VERSION="${GITHUB_REF_NAME#v}" scripts/build-app.sh --testbuild
       - name: Disk image
         run: |
           python3 -m venv build/dmgbuild
           build/dmgbuild/bin/pip install --quiet --require-hashes -r scripts/dmgbuild-requirements.txt
-          DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
+          SR_APP_NAME="Silent Route TestBuild" DMGBUILD=build/dmgbuild/bin/dmgbuild scripts/package-release.sh
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -44,6 +51,6 @@ jobs:
           # Notes: this version's section of CHANGELOG.md.
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "Silent Route $version" > notes.md
+          [ -s notes.md ] || echo "Silent Route TestBuild $version" > notes.md
           gh release create "$GITHUB_REF_NAME" build/release/* "${pre[@]}" \
-            --title "Silent Route $version" --notes-file notes.md
+            --title "Silent Route TestBuild $version" --notes-file notes.md
